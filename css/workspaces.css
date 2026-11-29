@@ -130,6 +130,9 @@
 
 #editorPanel > .pane[hidden],
 [data-workspace="puppet"] #mapPrevBtn { display: none !important; }
+/* Ghép rối: sheet Đầu / Thân chỉ có một khung, động tác do khung xương chạy (thẻ Xem rối). Dải khung hình, ô xem
+   trước hoạt ảnh và bóng khung trước không dùng tới, bỏ để vùng vẽ cao hơn. */
+[data-workspace="puppet"] :is(.filmstrip, .stagebar .frame-strip-toggle, #onionBtn, .float-preview) { display: none !important; }
 
 .drawer-expand, #tileDrawer { touch-action: none; }
 .stagebar .frame-strip-toggle { display: none; }

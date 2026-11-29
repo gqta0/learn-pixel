@@ -29,8 +29,12 @@ const REF=[
 test('the shipped puppet.json is the genesis.puppet.v1 export with both sheets and 14 clips',()=>{
   assert.equal(P.format,'genesis.puppet.v1');
   assert.deepEqual(P.sheets.head.size,[109,73]);                  // khung chibi, đầu 38%
-  assert.deepEqual(P.sheets.body.size,[88,109]);                   // thân rộng thêm 2 px mỗi miếng, hàng vạt nới rộng
-  assert.deepEqual(P.sheets.body.parts.chest.rect,[31,18,51,65]);
+  assert.deepEqual(P.sheets.body.size,[88,114]);                   // mỗi bên: tay rộng hết bề ngang, hàng đùi + cẳng chân, hàng bàn tay + bàn chân
+  assert.deepEqual(P.sheets.body.parts.chest.rect,[31,18,57,70]);
+  // thứ tự vẽ phía gần: thân (ngực) dưới chân gần, chân gần dưới vạt trái
+  const order=P.draw_order.map(g=>g.map(e=>e.part+(e.far?'~':'')).join('+'));
+  assert.ok(order.indexOf('chest')<order.indexOf('thigh+shin+foot') && order.indexOf('thigh+shin+foot')<order.indexOf('flap_left'), order.join(' '));
+  assert.ok(order.indexOf('pelvis')<order.indexOf('chest') && order.indexOf('flap_right~')<order.indexOf('chest'));
   // bố cục có nghĩa: tay, chân gần ở bên trái thân, ô xa ở bên phải, đối xứng qua cột giữa
   const S=P.sheets.body.parts;
   for(const [far,near] of Object.entries(P.far_parts)) assert.ok(S[near].rect[2]<=S.chest.rect[0] && S[far].rect[0]>=S.chest.rect[2], far);              // ô ngực cao tới gần mắt cá: vẽ được áo dài
@@ -262,7 +266,9 @@ test('far cells mirror the near layout and each maps to the near part it stands 
     assert.ok(isFarCell(P,far) && !isFarCell(P,near) && nearOf(P,far)===near && farCellOf(P,near)===far);
     const a=S[near], b=S[far];
     assert.deepEqual([b.rect[2]-b.rect[0],b.rect[3]-b.rect[1]],[a.rect[2]-a.rect[0],a.rect[3]-a.rect[1]]);
-    assert.ok(Math.abs((b.joint[0]-b.rect[0])-(a.joint[0]-a.rect[0]))<1e-9 && Math.abs((b.joint[1]-b.rect[1])-(a.joint[1]-a.rect[1]))<1e-9);
+    // cùng cỡ, cùng độ cao khớp; khớp ô gần lệch phải, khớp ô xa lệch trái (đều về phía thân) hoặc nằm cùng chỗ
+    assert.ok(Math.abs((b.joint[1]-b.rect[1])-(a.joint[1]-a.rect[1]))<1e-9);
+    assert.ok((b.joint[0]-b.rect[0])<=(a.joint[0]-a.rect[0])+1e-9, far);
     assert.deepEqual(attachPoints(P,far),attachPoints(P,near));
   }
   const bo=blockoutSheet(P,'body'), t=S.far_thigh;                 // ô xa không có khối mờ: hiện như khung trống
@@ -276,7 +282,9 @@ test('the sheet guide shows the blockout in far cells too, a step darker, mirror
     const a=S[near].rect, b=S[far].rect;
     let n=0;
     for(let y=0;y<a[3]-a[1];y++) for(let x=0;x<a[2]-a[0];x++){
-      const v=plain.px[(a[1]+y)*w+a[0]+x], u=guide.px[(b[1]+y)*w+b[0]+x];
+      const X=a[0]+x+Math.round(S[far].joint[0]-S[near].joint[0]), Y=a[1]+y+Math.round(S[far].joint[1]-S[near].joint[1]);   // so theo khớp
+      if(X<b[0]||Y<b[1]||X>=b[2]||Y>=b[3]){ assert.equal(plain.px[(a[1]+y)*w+a[0]+x],0,far+': khối mẫu vượt ô xa'); continue; }
+      const v=plain.px[(a[1]+y)*w+a[0]+x], u=guide.px[Y*w+X];
       assert.equal(u, v ? dark(v) : 0, far+' '+x+','+y);          // cùng dáng với ô gần, tối hơn một bậc
       if(u) n++;
     }
@@ -363,18 +371,22 @@ test('turned parts leave few stray pixels: spikes per frame over every key frame
   assert.ok(spikes/frames<0.5, 'spikes per frame '+(spikes/frames).toFixed(2));    // trước khi snap + dọn: 2.5
 });
 
-for(const [from,n] of [[[76,103],18],[[82,109],18]]) test('a body sheet drawn on '+from.join('x')+' carries over to the current body sheet: every cell moves by its offset, side flaps arrive whole',()=>{
+for(const [from,n] of [[[76,103],18],[[82,109],18],[[88,109],18],[[88,113],18]]) test('a body sheet drawn on '+from.join('x')+' carries over to the current body sheet: every cell moves by its offset; only the side flaps, slid outwards under their hinge, drop what falls past the inner edge',()=>{
   const L=oldLayout('body',...from);
   assert.ok(L); assert.deepEqual(L.to,P.sheets.body.size); assert.equal(L.move.length,n);
   const [w,h]=from, cells=P.sheets.body.parts, name=Object.keys(cells), W=L.to[0];
   L.move.forEach(([,,,to],i)=>assert.deepEqual(to,cells[name[i]].rect,name[i]));      // ô đích là ô hiện tại
   // một pixel ở tâm và một ở bốn góc của mỗi ô cũ: tất cả tới đúng chỗ cũ + độ dời, không mất pixel nào
   const px=new Uint32Array(w*h), want=[];
-  L.move.forEach(([r,dx,dy],i)=>{
+  const cut=[];
+  L.move.forEach(([r,dx,dy,to],i)=>{
     for(const [x,y] of [[Math.floor((r[0]+r[2])/2),Math.floor((r[1]+r[3])/2)],[r[0],r[1]],[r[2]-1,r[1]],[r[0],r[3]-1],[r[2]-1,r[3]-1]]){
-      const v=rgba(10+i,20+want.length%200,30); px[y*w+x]=v; want.push([x+dx,y+dy,v]);
+      const v=rgba(10+i,20+want.length%200,30), X=x+dx, Y=y+dy; px[y*w+x]=v;
+      if(X>=to[0]&&Y>=to[1]&&X<to[2]&&Y<to[3]) want.push([X,Y,v]); else cut.push(name[i]);
     }
   });
+  // ô vạt trái / phải giữ nguyên cỡ nhưng trượt ra ngoài dưới bản lề: chỉ hai ô đó được mất pixel (mép trong)
+  for(const part of cut) assert.ok(part==='flap_left' || part==='flap_right', part+' lost pixels');
   px[0]=rgba(9,9,9); want.push([0,0,rgba(9,9,9)]);                                      // góc sheet, ngoài mọi ô: giữ chỗ
   const out=upgradeLayer(L,px);
   assert.equal(out.length,L.to[0]*L.to[1]);

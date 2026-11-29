@@ -37,6 +37,9 @@ async function checkPortrait(browser, origin, path) {
     assert.ok((await page.locator('#board').boundingBox()).width < 120);
     await page.locator('#zoomChip').tap();
     assert.ok((await page.locator('#board').boundingBox()).width >= 350, `${path}: chạm ×N phải vừa khung lại`);
+    // Ghép rối: sheet một khung, không có dải khung hình
+    if (path === '/puppet.html') assert.equal(await page.locator('.filmstrip').isVisible(), false, 'Ghép rối không có dải khung hình');
+    else {
     // B3: dải khung thu gọn, ô xem trước nổi
     assert.ok((await page.locator('#frameMini').boundingBox()).height <= 48, `${path}: hàng khung thu gọn quá cao`);
     assert.equal(await page.locator('#frames').isVisible(), false, `${path}: dải ảnh nhỏ thu gọn mặc định`);
@@ -61,6 +64,7 @@ async function checkPortrait(browser, origin, path) {
       const playing = () => page.evaluate(async () => (await import('/js/state.js')).view.playing);
       await fp.tap(); assert.equal(await playing(), true, 'chạm ô xem trước = chạy');
       await fp.tap(); assert.equal(await playing(), false);
+    }
     }
     // B4: bảng ≤ 40% không đè canvas, canvas vừa khung lại
     for (const view of ['colors','layers','tools']) {
