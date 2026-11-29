@@ -228,6 +228,22 @@ hông, bắp tay, cẳng tay, đùi…), app ghim miếng lên khung xương 15 
    Khổ khung giống nhau ở mọi động tác và tính từ khung xương, nên vẽ lại miếng không làm lệch điểm chân.
    Ô chọn *Khối mẫu* cũng xuất ra khối mẫu — chọn *Không hiện* nếu chưa muốn xuất phần đó.
 
+**Chỉnh dáng bằng tay.** Ở thẻ *Xem rối* bấm **✋ Chỉnh dáng**: rối phóng to phủ vùng canvas, đứng ở một khung khoá
+của động tác đang chọn. Kéo chấm cam để đưa cổ tay / cổ chân tới chỗ mới (khuỷu, gối tự gập theo), chấm xanh lam để
+xoay một xương, chấm lục để dời hông hoặc nghiêng thân (**📌 Ghim chân** giữ hai cổ chân tại chỗ).
+Khung nhìn: **lăn chuột** phóng quanh con trỏ (hoặc − / +, phím `+` `-`, chụm hai ngón), **kéo chỗ trống** hay nút phải
+để dời, **⤢ Vừa khung** (phím `0`) về lại; mặc định phủ cả cửa sổ, tắt **⛶ Toàn màn** để thấy lại sheet và các thẻ. Khi tay chân chụm lại các chấm nằm chồng lên
+nhau: **chạm vào một bộ phận** (hoặc bấm hàng nút *Thân, đầu · Tay gần · Tay xa · Chân gần · Chân xa*, phím `1`–`6`) thì
+chỉ chấm của bộ phận đó còn hiện và kéo được; chạm chỗ trống để hiện lại hết. Chấm vừa chạm là chấm đang chọn:
+**phím mũi tên** nhích nó ¼ px (giữ Shift: 1 px). `,` `.` đổi khung, `Space` chạy thử, `Ctrl+Z` hoàn tác, `Esc` bỏ chọn rồi đóng. Có bóng mờ khung
+trước và khung sau, chạy thử, hoàn tác, đưa một khung hoặc cả động tác về gốc. Số khung, fps và các kênh khác của
+động tác không đổi. Chỗ sửa là các *ghi đè* chồng lên `data/puppet.json` (file này không bị sửa), tự lưu trong
+trình duyệt; rối xem và ZIP xuất đều dùng dáng đã sửa, và trang báo nếu dáng mới làm khổ khung xuất khác bản gốc.
+**⬇ Lưu file dáng** ghi ra `genesis.poses.json` (`lo-pixel.poses.v1`: mỗi khung đã sửa gồm các kênh đã đổi và giá trị
+gốc của chúng). Chép file đó thành `mannequin/poses.json` trong project `character-animation`: `tools/make_clips.py`
+áp lại các chỗ sửa mỗi lần sinh động tác, nên làm mới `puppet.json` không làm mất chúng. Toán nằm ở `js/poseedit.js`
+(`node --test tests/poseedit.mjs`).
+
 Dữ liệu khung xương là `data/puppet.json` (định dạng `genesis.puppet.v1`), chép từ project
 `character-animation`. Khung xương hay động tác đổi bên đó thì làm mới: chạy
 `PYTHONPATH=tools python tools/export_puppet.py` trong project ấy, chép `out/puppet/puppet.json` đè lên

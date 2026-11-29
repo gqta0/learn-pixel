@@ -246,6 +246,33 @@
           <button class="btn tiny" id="rigPipHide" title="Ẩn rối nhỏ (bật lại ở thẻ Ghép rối)">✕</button>
         </div>
       </div>
+      <div class="rigpose" id="rigPose" hidden>
+        <div class="rigpose-bar">
+          <select id="rigPoseClip" aria-label="Động tác đang chỉnh"></select>
+          <button class="btn tiny" id="rigPosePrev" title="Khung trước">◀</button>
+          <span class="kbd" id="rigPoseFrame">Khung 0 / 0</span>
+          <button class="btn tiny" id="rigPoseNext" title="Khung sau">▶</button>
+          <button class="btn tiny" id="rigPosePlay" title="Chạy thử động tác với dáng đã sửa">▶ Chạy thử</button>
+          <button class="btn tiny on" id="rigPosePin" aria-pressed="true" title="Kéo hông hay nghiêng thân thì hai cổ chân ở lại chỗ cũ, gối gập theo">📌 Ghim chân</button>
+          <button class="btn tiny on" id="rigPoseOnion" aria-pressed="true" title="Hiện mờ khung trước (đậm hơn) và khung sau">◌ Bóng khung kề</button>
+          <button class="btn tiny on" id="rigPoseBones" aria-pressed="true" title="Hiện xương và các chấm kéo">🦴 Xương</button>
+          <button class="btn tiny" id="rigPoseUndo" title="Bỏ lần kéo vừa rồi">↶ Hoàn tác</button>
+          <button class="btn tiny" id="rigPoseReset" title="Bỏ mọi chỗ sửa của khung này">⟲ Khung này về gốc</button>
+          <button class="btn tiny" id="rigPoseResetClip" title="Bỏ mọi chỗ sửa của động tác này">⟲ Cả động tác</button>
+          <button class="btn tiny" id="rigPoseSave" title="Lưu mọi chỗ sửa dáng thành một file .json để đưa về project rig">⬇ Lưu file dáng</button>
+          <label class="btn tiny filelabel" style="display:inline-flex" title="Mở file dáng: thay các chỗ sửa hiện có (hoàn tác được)">📂 Mở file dáng<input type="file" id="rigPoseOpen" accept=".json,application/json"></label>
+          <button class="btn tiny" id="rigPoseZoomOut" title="Thu nhỏ (phím −, hoặc lăn chuột)">−</button>
+          <span class="kbd" id="rigPoseZoom" title="Mức phóng">×–</span>
+          <button class="btn tiny" id="rigPoseZoomIn" title="Phóng to (phím +, hoặc lăn chuột quanh con trỏ)">+</button>
+          <button class="btn tiny" id="rigPoseFit" title="Vừa khung xuất vào màn hình (phím 0)">⤢ Vừa khung</button>
+          <button class="btn tiny on" id="rigPoseFull" aria-pressed="true" title="Phủ cả cửa sổ để có chỗ rộng nhất; tắt để thấy lại sheet và các thẻ bên phải">⛶ Toàn màn</button>
+          <button class="btn tiny primary" id="rigPoseClose" title="Đóng chỉnh dáng, về lại sheet (Esc)">✕ Xong</button>
+        </div>
+        <div class="rigpose-bar" id="rigPoseGroups" role="group" aria-label="Bộ phận đang chỉnh (phím 1–6)"></div>
+        <p class="kbd rigpose-note" id="rigPoseNote"></p>
+        <div class="rigpose-stage"><canvas id="rigPoseCv" aria-label="Rối đang chỉnh dáng: kéo các chấm"></canvas></div>
+        <p class="kbd rigpose-note" id="rigPoseFile"></p>
+      </div>
       </div>
 
       <div class="filmstrip">
@@ -491,6 +518,10 @@
           </div>
           <label class="mini" for="rigScrub">Tư thế (kéo để soi từng chút)</label>
           <input type="range" id="rigScrub" min="0" max="1000" value="0">
+          <div class="row rig-wrap" style="margin-top:6px">
+            <button class="btn tiny primary" id="rigPoseBtn" aria-pressed="false" title="Sửa dáng từng khung bằng cách kéo tay, chân, hông ngay trên rối">✋ Chỉnh dáng</button>
+            <span class="kbd grow" id="rigPoseInfo"></span>
+          </div>
           <div class="row">
             <label class="mini">Đầu</label><select id="rigSrcHead" class="grow" aria-label="Bản vẽ đầu"></select>
           </div>

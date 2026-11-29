@@ -840,6 +840,18 @@ dialog h2{font-size:18px;margin:0 0 10px}
 .rigpip canvas{image-rendering:pixelated;display:block;cursor:pointer;touch-action:manipulation}
 .rigpip-bar{display:flex;gap:3px}
 .rigpip-grip{cursor:grab;touch-action:none}
+/* chỉnh dáng: phủ cả vùng canvas, rối phóng to hết cỡ */
+.rigpose{position:absolute;inset:0;z-index:7;display:flex;flex-direction:column;gap:6px;padding:8px;
+  background:radial-gradient(circle at 50% 0%, var(--stage-a) 0%, var(--stage-b) 70%)}
+.rigpose[hidden]{display:none}
+.rigpose-bar{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.rigpose-bar .btn.on{background:var(--accent-bg);border-color:var(--amber);color:var(--amber)}
+.rigpose-note{margin:0;min-height:1.3em}
+.rigpose.full{position:fixed;z-index:60}
+.rigpose-stage{flex:1;min-height:0;position:relative;overflow:hidden;border:1px solid var(--line);border-radius:8px}
+.rigpose-stage canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;display:block;touch-action:none;cursor:move}
+.rigpose-stage canvas.grab{cursor:grab}
+.rigpose-stage canvas.grabbing{cursor:grabbing}
 @media (max-width:1000px){
   .rigpip{top:auto;bottom:6px;right:6px}
   .rigpip-bar .btn,.rig-light .btn,.rig-parts .btn{min-height:44px;min-width:44px}
