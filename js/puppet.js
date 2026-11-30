@@ -95,22 +95,66 @@ export function flapPoints(P,clip,t){
   }
   return out;
 }
+export const FLAP_FLAT=0.2;                    // dải vạt áo dẹt tối đa còn chừng này chiều cao khi bay ngang
+/* Nếp gấp của vạt: ở hai khớp giữa chuỗi, khi vạt gập đủ mạnh (hướng đổi quá FOLD_BEND đoạn trên mỗi đoạn), hàng
+   pixel tại khớp đậm thêm một tông của chính màu nó — vải gập thì có bóng ở nếp. Gập mạnh (quá FOLD_DEEP) thì hai hàng.
+   Nếp chỉ hiện khi vạt đang gập nên nó chạy theo chuyển động, mắt đọc ra vải mềm thay vì một tấm cứng bị xô. */
+export const FOLD_BEND=0.12, FOLD_DEEP=0.5;
+const foldMemo=new Map();
+/* đậm thêm một bậc trên dải màu sinh theo chất liệu Vải (màu không có trong bảng thì vẫn ra màu cùng tông) */
+export function clothDarker(v){
+  if(!foldMemo.has(v)) foldMemo.set(v,hexToInt(buildRamp(intToHex(v),5,20,'Vải')[1],v>>>24));
+  return foldMemo.get(v);
+}
+/* các hàng của ô vạt (toạ độ sheet) đang là nếp gấp, với chuỗi lệch ngang xs của tư thế này */
+export function foldRows(xs,jointY,seg){
+  const rows=new Set();
+  for(const k of [1,2]){
+    const bend=Math.abs((xs[k+1]-xs[k])-(xs[k]-xs[k-1]))/seg;
+    if(bend<FOLD_BEND) continue;
+    const r=Math.floor(jointY+k*seg);
+    rows.add(r); if(bend>=FOLD_DEEP) rows.add(r+1);
+  }
+  return rows;
+}
+/* Độ dời ngang của vạt ở độ sâu u (tính bằng số đoạn, 0 = bản lề, 3 = gấu): đường cong trơn (Hermite) qua bốn khớp
+   của chuỗi, rời thắt lưng theo phương thẳng đứng. Ba đoạn thẳng nối nhau để lại hai nếp gãy trên vạt. */
+export function swayX(xs,u){
+  if(u<=0) return 0;
+  const m=i=>i===0 ? 0 : i===3 ? xs[3]-xs[2] : (xs[i+1]-xs[i-1])/2;
+  if(u>=3) return xs[3]+(u-3)*m(3);
+  const k=Math.floor(u), s=u-k, s2=s*s, s3=s2*s;
+  return (2*s3-3*s2+1)*xs[k]+(s3-2*s2+s)*m(k)+(-2*s3+3*s2)*xs[k+1]+(s3-s2)*m(k+1);
+}
+/* điểm (sx, sy) trên sheet của một dải vạt → chỗ của nó quanh điểm chân: từ bản lề trở lên thì đứng yên theo hông */
+export function flapPoint(p,sx,sy){
+  const {xs,i,vy,seg}=p.sway, d=sy-p.piv[1], t=d/seg;
+  return i===0 && d<0 ? [p.x+sx-p.piv[0],p.y+d] : [p.x+sx-p.piv[0]+swayX(xs,i+t),p.y+t*vy];
+}
 /* Mỗi miếng đặt lên xương nào, quay bao nhiêu độ so với lúc nằm trên sheet; theo nhóm, sau ra trước.
    Vạt áo (bone null) cắt thành ba dải, mỗi dải xoay quanh khớp của nó (như load_parts/draw của character.py):
    dải i lấy các hàng từ bản lề + i·đoạn (trừ phần chồng) tới bản lề + (i+1)·đoạn (cộng phần chồng), dải đầu
    không chặn trên, dải cuối không chặn dưới. flaps: kết quả flapPoints — thiếu thì không vẽ vạt. */
 export function placements(P,f,flaps=null){
   const pose=joints(P,f), out=[];
-  P.draw_order.forEach((group,g)=>group.forEach(({part,bone,far})=>{
+  P.draw_order.forEach((group,g)=>group.forEach(({part,bone,far,rows:which})=>{
     if(!bone){
       const pts=flaps?.[part], c=P.sheets.body.parts[part];
       if(!pts || !c) return;
-      const seg=P.flaps.rest_length/3, ov=P.flaps.band_overlap;
-      for(let i=0;i<pts.length-1;i++){
-        const [x,y]=pts[i], [nx,ny]=pts[i+1];
-        out.push({g,part,bone,far,x,y,kind:'body', turn:Math.atan2(ny-y,nx-x)/RAD-P.part_angle[part],
-          piv:[c.joint[0],c.joint[1]+i*seg], rows:[i ? c.joint[1]+i*seg-ov : -Infinity, i<2 ? c.joint[1]+(i+1)*seg+ov : Infinity]});
-      }
+      // Vạt không quay quanh khớp mà đung đưa như rèm: hàng pixel vẫn nằm ngang, hàng ở độ sâu d dưới bản lề dời ngang
+      // theo đường cong trơn qua chuỗi khớp (swayX). Mép trên của vạt (hàng của bản lề trở lên) đứng yên trên thắt
+      // lưng — vạt rộng mà quay cả tấm quanh một điểm thì đầu kia của mép trên vung ra, hở cả hông.
+      // Vạt bay ngang (đùi nhấc cao, nằm trên đất) thì dẹt lại theo chiều đứng, nhưng không dưới FLAP_FLAT.
+      // which: 'top' = chỉ mép trên (để vẽ ở một nhóm khác, dưới thân) · 'rest' = phần còn lại · không ghi = cả vạt.
+      const seg=P.flaps.rest_length/3, [hx,hy]=pts[0], cut=Math.floor(c.joint[1])+1;     // cut: hàng đầu tiên dưới hàng bản lề
+      if(which!=='rest') out.push({g,part,bone,far,x:hx,y:hy,kind:'body',turn:0,piv:[c.joint[0],c.joint[1]],rows:[-Infinity,cut]});
+      if(which==='top') return;
+      const xs=[0], vys=[];
+      for(let i=0;i<3;i++){ xs.push(pts[i+1][0]-hx); vys.push(Math.max(pts[i+1][1]-pts[i][1],seg*FLAP_FLAT)); }
+      const folds=foldRows(xs,c.joint[1],seg);
+      for(let i=0,y=hy;i<3;y+=vys[i++])
+        out.push({g,part,bone,far,x:hx,y,kind:'body',turn:0,sway:{xs,i,vy:vys[i],seg,folds},
+          piv:[c.joint[0],c.joint[1]+i*seg], rows:[i ? c.joint[1]+i*seg : cut, i<2 ? c.joint[1]+(i+1)*seg : Infinity]});
       return;
     }
     const [jx,jy,tx,ty]=pose[bone];
@@ -140,7 +184,7 @@ export function frameBox(P){
     for(const p of placements(P,keyPose(clip,i),flapPoints(P,clip,i/clip.fps))){
       const c=source(P,p), [jx,jy]=c.joint, co=Math.cos(p.turn*RAD), si=Math.sin(p.turn*RAD);
       for(const [cx,cy] of [[c.rect[0],c.rect[1]],[c.rect[2],c.rect[1]],[c.rect[0],c.rect[3]],[c.rect[2],c.rect[3]]]){
-        const dx=cx-jx, dy=cy-jy, X=p.x+dx*co-dy*si, Y=p.y+dx*si+dy*co;
+        const dx=cx-jx, dy=cy-jy, [X,Y]=p.sway ? flapPoint(p,cx,cy) : [p.x+dx*co-dy*si, p.y+dx*si+dy*co];
         if(X<x0)x0=X; if(X>x1)x1=X; if(Y<y0)y0=Y; if(Y>y1)y1=Y;
       }
     }
@@ -169,9 +213,10 @@ export function bake(P,sheets,f,box,opt={}){
   const gpx=new Uint32Array(W*H), gwho=new Uint8Array(W*H), gsrc=new Uint8Array(W*H), empty=cellEmptiness(P,sheets);
   const marks=new Map(), markOf=(sh,kind)=>{ if(!marks.has(sh)) marks.set(sh,drawnMarks(P,sh,kind)); return marks.get(sh); };
   const list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]);
+  const tone=opt.fold||clothDarker;               // opt.fold: màu → màu đậm hơn một bậc (trang vẽ đưa vào để bám bảng màu)
   for(let g=0, k=0; g<P.draw_order.length; g++){
     gpx.fill(0); gwho.fill(0); gsrc.fill(0);
-    let any=false;
+    let any=false, tuck=null;                      // tuck: mép trên của phần vạt thò ra từ dưới thân (toạ độ khung)
     for(; k<list.length && list[k].g===g; k++){
       const p=list[k], farCell=p.far && !p.rows ? farCellOf(P,p.part) : null;
       let sh=sheets[p.kind], cell=p.part, dark=p.far;
@@ -182,16 +227,22 @@ export function bake(P,sheets,f,box,opt={}){
       if(!sh) continue;
       const c=source(P,p,cell), [x0,y0,x1,y1]=c.rect, [jx,jy]=c.joint, rows=c.rows;
       const co=Math.cos(p.turn*RAD), si=Math.sin(p.turn*RAD), X=box.fx+snap(p.x,jx), Y=box.fy+snap(p.y,jy);
-      const r=Math.hypot(Math.max(jx-x0,x1-jx),Math.max(jy-y0,y1-jy))+1;
+      const r=Math.hypot(Math.max(jx-x0,x1-jx),Math.max(jy-y0,y1-jy))+1+(p.sway ? 2*Math.max(...p.sway.xs.map(Math.abs)) : 0);
       const id=names.indexOf(cell)+1, mk=markOf(sh,p.kind);
+      if(p.sway && p.sway.i===0 && Number.isFinite(p.rows[0])) tuck=Y+(p.rows[0]-jy)*p.sway.vy/p.sway.seg;
       for(let oy=Math.max(0,Math.floor(Y-r)); oy<Math.min(H,Math.ceil(Y+r)); oy++)
         for(let ox=Math.max(0,Math.floor(X-r)); ox<Math.min(W,Math.ceil(X+r)); ox++){
           const dx=ox+0.5-X, dy=oy+0.5-Y;
-          const sx=Math.floor(jx+dx*co+dy*si), sy=Math.floor(jy-dx*si+dy*co);   // quay ngược về ô trên sheet
+          let sx, sy;
+          if(p.sway){                                                          // vạt áo: dời ngược theo đường cong về ô trên sheet
+            const t=dy/p.sway.vy;
+            sx=Math.floor(jx+dx-swayX(p.sway.xs,p.sway.i+t)); sy=Math.floor(jy+t*p.sway.seg);
+          }else{ sx=Math.floor(jx+dx*co+dy*si); sy=Math.floor(jy-dx*si+dy*co); }   // quay ngược về ô trên sheet
           if(sx<x0||sy<y0||sx>=x1||sy>=y1 || (rows && (sy+0.5<rows[0]||sy+0.5>rows[1]))) continue;
           const v=sh.px[sy*sh.w+sx], o=oy*W+ox, m=mk[sy*sh.w+sx];
           if(!solid(v)){ if(!gpx[o]) gsrc[o]|=m&NOTCH; continue; }
-          gpx[o]=dark ? darken(v,FAR_SHADE) : v; gwho[o]=id; gsrc[o]=m; any=true;
+          const c0=p.sway && p.sway.folds.has(sy) ? tone(v) : v;               // nếp gấp của vạt: đậm thêm một tông
+          gpx[o]=dark ? darken(c0,FAR_SHADE) : c0; gwho[o]=id; gsrc[o]=m; any=true;
         }
     }
     if(!any) continue;
@@ -208,6 +259,10 @@ export function bake(P,sheets,f,box,opt={}){
     if(opt.outline!==false) for(let y=0;y<H;y++) for(let x=0;x<W;x++){   // viền cả nhóm nằm dưới mọi màu của nhóm
       const i=y*W+x;
       if(gpx[i]) continue;
+      // phần vạt thò ra từ dưới thân: mép trên của nó là chỗ vải chui xuống dưới thân, không phải mép vải — không viền
+      if(tuck!==null && y+0.5<tuck) continue;
+      // một miếng vẽ ở hai nhóm (mép trên của vạt nằm dưới thân, phần còn lại nằm trên): không kẻ viền giữa hai phần
+      if(who[i] && ((x>0&&gwho[i-1]===who[i])||(x<W-1&&gwho[i+1]===who[i])||(y>0&&gwho[i-W]===who[i])||(y<H-1&&gwho[i+W]===who[i]))) continue;
       if(sj && out[i] && Math.hypot(x+0.5-sx,y+0.5-sy)<=SHOULDER_GAP) continue;
       if(ua && out[i] && (x+0.5-sx)*ax+(y+0.5-sy)*ay<=0
         && [x>0&&i-1,x<W-1&&i+1,y>0&&i-W,y<H-1&&i+W].every(k=>k===false || !gpx[k] || gwho[k]===ua)) continue;
@@ -435,11 +490,11 @@ export function baseColour(px,w,rect){
 }
 /* dải 3 bậc cho một màu: bậc kề trong nhóm màu của bảng (nhóm xếp tối → sáng), không có thì sinh
    dải lệch tông rồi bắt về màu gần nhất của bảng (bắt trùng màu nền thì giữ màu sinh ra). */
-export function shadeRamp(base,palette,tokens={}){
+export function shadeRamp(base,palette,tokens={},mat){
   const hex=intToHex(base), a=base>>>24;
   const g=groupColors(palette,tokens).find(g=>g.group!=='Khác' && g.colors.includes(hex));
   const i=g ? g.colors.indexOf(hex) : -1;
-  const gen=buildRamp(hex,5,20);
+  const gen=buildRamp(hex,5,20,mat);
   const snap=(h,darker)=>{
     const raw=hexToInt(h,a);
     let best=raw, bd=Infinity;
@@ -531,7 +586,7 @@ export function bakeClips(P,sheets,box=frameBox(P),opt={}){
   return Object.entries(P.clips).map(([name,clip])=>{
     const n=clip.frames.length, W=box.w*n, px=new Uint32Array(W*box.h);
     for(let i=0;i<n;i++){
-      const f=bakeAt(P,sheets,clip,i/clip.fps,box,{outline:opt.outline}).px;
+      const f=bakeAt(P,sheets,clip,i/clip.fps,box,{outline:opt.outline,fold:opt.fold}).px;
       for(let y=0;y<box.h;y++) px.set(f.subarray(y*box.w,(y+1)*box.w), y*W+i*box.w);
     }
     return {clip:name, n, fps:clip.fps, loop:!!clip.loop, w:W, h:box.h, px, file:sheetFileName(name,box,n)};

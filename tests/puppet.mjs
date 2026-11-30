@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {frameAt, keyPose, joints, placements, frameBox, bake, bakeAt, flapPoints, isFlap, blockoutSheet, cellAt, attachPoints, shadeRamp, shadeCell,
-  lintSheet, bakeClips, bakeManifest, sheetFileName, partsOf, isFarCell, nearOf, farCellOf, copyNearToFar, OUTLINE, FAR_SHADE, BLOCK_COLORS, oldLayout, upgradeLayer, LIGHTS, SLOT_ZONES} from '../js/puppet.js';
+  lintSheet, bakeClips, bakeManifest, sheetFileName, partsOf, clothDarker, foldRows, isFarCell, nearOf, farCellOf, copyNearToFar, OUTLINE, FAR_SHADE, BLOCK_COLORS, oldLayout, upgradeLayer, LIGHTS, SLOT_ZONES} from '../js/puppet.js';
 import {GENESIS_FAMILIES, GENESIS_COLORS, GENESIS_TOKENS} from '../js/genesis.js';
 
 const P=JSON.parse(readFileSync(new URL('../data/puppet.json',import.meta.url),'utf8'));
@@ -31,9 +31,13 @@ test('the shipped puppet.json is the genesis.puppet.v1 export with both sheets a
   assert.deepEqual(P.sheets.head.size,[109,73]);                  // khung chibi, đầu 38%
   assert.deepEqual(P.sheets.body.size,[88,114]);                   // mỗi bên: tay rộng hết bề ngang, hàng đùi + cẳng chân, hàng bàn tay + bàn chân
   assert.deepEqual(P.sheets.body.parts.chest.rect,[31,18,57,70]);
-  // thứ tự vẽ phía gần: thân (ngực) dưới chân gần, chân gần dưới vạt trái
+  // thứ tự vẽ phía gần: chân gần dưới thân (ngực), thân dưới vạt trái
   const order=P.draw_order.map(g=>g.map(e=>e.part+(e.far?'~':'')).join('+'));
-  assert.ok(order.indexOf('chest')<order.indexOf('thigh+shin+foot') && order.indexOf('thigh+shin+foot')<order.indexOf('flap_left'), order.join(' '));
+  assert.ok(order.indexOf('thigh+shin+foot')<order.indexOf('chest') && order.indexOf('chest')<order.lastIndexOf('flap_left'), order.join(' '));
+  // vạt trái vẽ hai lần theo vùng: mép trên (hàng bản lề trở lên) ngay dưới ngực, phần còn lại trên ngực
+  const flap=P.draw_order.flat().filter(e=>e.part==='flap_left').map(e=>e.rows);
+  assert.deepEqual(flap,['top','rest']);
+  assert.equal(order.indexOf('flap_left'),order.indexOf('chest')-1);
   assert.ok(order.indexOf('pelvis')<order.indexOf('chest') && order.indexOf('flap_right~')<order.indexOf('chest'));
   // bố cục có nghĩa: tay, chân gần ở bên trái thân, ô xa ở bên phải, đối xứng qua cột giữa
   const S=P.sheets.body.parts;
@@ -231,7 +235,8 @@ test('flaps are drawn as three bands along their chain; an empty flap cell means
   const bare=bakeAt(P,{body},P.clips.run,0,box,{fill}).px;
   assert.ok(!bare.includes(cloth));
   fillCell(body,c.rect,cloth);
-  const a=bakeAt(P,{body},P.clips.run,0,box), b=bakeAt(P,{body},P.clips.run,2/P.clips.run.fps,box);
+  const flat={fold:v=>v};                                           // nếp gấp tô đậm có kiểm thử riêng; ở đây đếm vải một màu
+  const a=bakeAt(P,{body},P.clips.run,0,box,flat), b=bakeAt(P,{body},P.clips.run,2/P.clips.run.fps,box,flat);
   const n=x=>x.px.filter(v=>v===cloth).length;
   assert.ok(n(a)>30, 'vạt trái hiện ra');
   assert.notDeepEqual(a.px,b.px);
@@ -239,8 +244,16 @@ test('flaps are drawn as three bands along their chain; an empty flap cell means
   const W=box.w, seen=new Set(), st=[a.px.indexOf(cloth)];
   while(st.length){ const i=st.pop(); if(seen.has(i)||a.px[i]!==cloth) continue; seen.add(i); st.push(i-1,i+1,i-W,i+W); }
   assert.equal(seen.size,n(a));
+  // mép trên đứng yên trên thắt lưng: hàng bản lề trở lên ở cùng một chỗ so với hông ở mọi khung, phần dưới thì đung đưa
+  const cut=Math.floor(c.joint[1])+1-c.rect[1], hipAt=t=>joints(P,frameAt(P.clips.run,t)).pelvis;
+  const rowsOf=(shot,t)=>{ const [hx,hy]=hipAt(t), out=new Map();
+    shot.px.forEach((v,i)=>{ if(v===cloth){ const y=Math.floor(i/W)-box.fy-Math.round(hy), x=i%W-box.fx-Math.round(hx); (out.get(y)||out.set(y,[]).get(y)).push(x); } });
+    return [...out.entries()].sort((p,q)=>p[0]-q[0]); };
+  const ra=rowsOf(a,0), rb=rowsOf(b,2/P.clips.run.fps);
+  for(let k=0;k<cut;k++) assert.ok(Math.abs(ra[k][1][0]-rb[k][1][0])<=1 && ra[k][1].length===rb[k][1].length, 'hàng '+k+' của mép trên xê dịch');
+  assert.ok(ra.slice(cut).some((r,k)=>rb[cut+k] && r[1][0]!==rb[cut+k][1][0]), 'phần dưới của vạt không đung đưa');
   // chỉ xem vạt này
-  const solo=bakeAt(P,{body},P.clips.run,0,box,{only:'flap_left'}).px;
+  const solo=bakeAt(P,{body},P.clips.run,0,box,{only:'flap_left',...flat}).px;
   assert.equal(solo.filter(v=>v===cloth).length,n(a));
   // vạt phải và vạt sau dùng chung kiểu tối đi như phía xa
   const right=blank('body'); fillCell(right,P.sheets.body.parts.flap_right.rect,cloth);
@@ -248,6 +261,30 @@ test('flaps are drawn as three bands along their chain; an empty flap cell means
   assert.ok(!rp.includes(cloth) && rp.includes(rgba(Math.round(230*0.8),Math.round(225*0.8),Math.round(210*0.8))));
   // không có điểm vạt (tư thế trần, không biết thời điểm) thì không vẽ vạt
   assert.ok(!bake(P,{body},keyPose(P.clips.run,0),box).px.includes(cloth));
+});
+
+test('a bent flap gets a fold: the row at the bend one tone darker; a flap hanging straight has none',()=>{
+  const box=frameBox(P), body=blank('body'), c=P.sheets.body.parts.flap_left, cloth=hex('#806f95');
+  fillCell(body,c.rect,cloth);
+  const dark=clothDarker(cloth), seg=P.flaps.rest_length/3;
+  assert.notEqual(dark,cloth);
+  assert.equal(clothDarker(cloth),dark);
+  assert.deepEqual([...foldRows([0,0,0,0],10,5)],[]);                       // thẳng: không nếp
+  assert.deepEqual([...foldRows([0,0.2,0.5,0.8],10,5)],[]);                // cong nhẹ: chưa thành nếp
+  assert.deepEqual([...foldRows([0,0,4,8],10.4,5)].sort((a,b)=>a-b),[15,16]); // gập mạnh ở khớp đầu: hai hàng
+  assert.deepEqual([...foldRows([0,1,2,4],10.4,5)],[20]);                  // gập vừa ở khớp thứ hai: một hàng
+  let bent=0, straight=0;
+  for(const [name,clip] of Object.entries(P.clips)) for(let i=0;i<clip.frames.length;i++){
+    const t=i/clip.fps, px=bakeAt(P,{body},clip,t,box,{outline:false}).px, n=px.filter(v=>v===dark).length;
+    const pts=flapPoints(P,clip,t).flap_left, xs=pts.map(p=>p[0]-pts[0][0]), rows=foldRows(xs,c.joint[1],seg);
+    if(rows.size){ bent++; assert.ok(n>0, name+' '+i+': vạt gập mà không có nếp'); }
+    else{ straight++; assert.equal(n,0, name+' '+i+': vạt không gập mà có nếp'); }
+    assert.ok(n<px.filter(v=>v===cloth).length, name+' '+i+': nếp không được nhiều hơn vải');
+  }
+  assert.ok(bent>10 && straight>10, bent+' gập, '+straight+' thẳng');
+  // trang vẽ đưa hàm tô riêng (bám bảng màu): dùng đúng hàm đó
+  const mark=rgba(1,2,3), custom=bakeAt(P,{body},P.clips.run,2/P.clips.run.fps,box,{outline:false,fold:()=>mark}).px;
+  assert.ok(custom.includes(mark) && !custom.includes(dark));
 });
 
 test('lint accepts empty flap cells and checks drawn flaps like any part',()=>{

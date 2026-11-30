@@ -90,6 +90,15 @@ function fillSources(){
 }
 
 /* ---------------- rối xem trước ---------------- */
+/* nếp gấp của vạt áo: màu đậm hơn một bậc — bậc kề trong nhóm màu của bảng nếu có, không thì màu gần nhất trong bảng
+   với bậc tối của dải Vải sinh từ chính màu đó; để hình xuất không lọt màu ngoài bảng */
+let foldKey=null, foldCache=new Map();
+function foldTone(v){
+  const key=palette.join();
+  if(key!==foldKey){ foldKey=key; foldCache=new Map(); }
+  if(!foldCache.has(v)) foldCache.set(v,shadeRamp(v,palette,shadingTokens(),'Vải').shadow);
+  return foldCache.get(v);
+}
 const clipObj=()=>P.clips[rig.clip]||P.clips.run;
 const nKeys=()=>clipObj().frames.length;
 const keyIndex=()=>Math.min(nKeys()-1,Math.floor(rig.t*clipObj().fps+1e-6));
@@ -98,7 +107,7 @@ function pose(){
   const f=frameAt(clipObj(),rig.t), flaps=flapPoints(P,clipObj(),rig.t), sheets={head:sheetFor('head'),body:sheetFor('body')};
   const only=rig.only && rig.part ? rig.part : null;
   // Chỉ miếng này thắng danh sách ẩn: đang soi riêng một miếng thì luôn thấy nó
-  const fig=bake(P,sheets,f,box,{only, flaps, fill:rig.fill ? block : null, outline:rig.autoOutline, hide:only ? [] : rig.hidden});
+  const fig=bake(P,sheets,f,box,{only, flaps, fill:rig.fill ? block : null, outline:rig.autoOutline, hide:only ? [] : rig.hidden, fold:foldTone});
   if(rig.ghost && (ghostCache.t!==rig.t || ghostCache.clip!==rig.clip))
     ghostCache={t:rig.t,clip:rig.clip,px:bake(P,block,f,box,{outline:false, flaps}).px};
   return {fig, ghost:rig.ghost ? ghostCache.px : null};
@@ -515,7 +524,7 @@ function exportAll(){
   const sheets={head:sheetFor('head'),body:sheetFor('body')};
   if(!sheets.head && !sheets.body){ toast('Chọn ít nhất một sheet Đầu hoặc Thân để xuất.'); return; }
   const name=k=>{ const v=src[k]; return v==='block'?'khoi-mau':v==='none'||!v?null:v==='cur'?doc.name:(getLibraryItems()[v.slice(4)]?.name||doc.name); };
-  const baked=bakeClips(P,sheets,box,{outline:rig.autoOutline});
+  const baked=bakeClips(P,sheets,box,{outline:rig.autoOutline,fold:foldTone});
   const files=baked.map(b=>({name:b.file, data:rgbaPngBytes(b.w,b.h,b.px)}));
   files.push({name:'puppet_bake.json', data:JSON.stringify(bakeManifest(P,box,baked,{head:name('head'),body:name('body')},{outline:rig.autoOutline}),null,2)});
   const zip=sanitizeFilename([name('head'),name('body')].filter(Boolean).join('_'),'roi')+'_roi.zip';
@@ -635,7 +644,7 @@ function paintPose(){
   const g=cv.getContext('2d'); g.imageSmoothingEnabled=false; g.clearRect(0,0,W,H);
   const c=clipObj(), i=keyIndex(), n=c.frames.length, sheets={head:sheetFor('head'),body:sheetFor('body')};
   // đang chỉnh dáng thì ô chưa vẽ luôn hiện khối mẫu: không có hình thì không biết đang kéo cái gì
-  const shot=t=>{ const px=bake(P,sheets,frameAt(c,t),B,{flaps:flapPoints(P,c,t),fill:block,outline:rig.autoOutline,hide:rig.hidden}).px;
+  const shot=t=>{ const px=bake(P,sheets,frameAt(c,t),B,{flaps:flapPoints(P,c,t),fill:block,outline:rig.autoOutline,hide:rig.hidden,fold:foldTone}).px;
     const k=document.createElement('canvas'); k.width=B.w; k.height=B.h;
     const im=k.getContext('2d').createImageData(B.w,B.h); new Uint32Array(im.data.buffer).set(px); k.getContext('2d').putImageData(im,0,0); return k; };
   const X=x=>v.ox+x*z, Y=y=>v.oy+y*z, put=img=>g.drawImage(img,X(-B.fx),Y(-B.fy),B.w*z,B.h*z);
