@@ -17,7 +17,7 @@ import { characterJson, parseCharacter } from './charfile.js';
 import { decodeProject, sanitizeFilename } from './manifest.js';
 import { makeZip } from './zip.js';
 import { rgbaPngBytes, offerDownload } from './savefile.js';
-import { frameAt, joints, flapPoints, frameBox, bake, isFarCell, farCellOf, copyNearToFar, blockoutSheet, cellAt, attachPoints, skullCentre, SLOT_ZONES, partsOf,
+import { frameAtSmooth, joints, flapPoints, frameBox, bake, isFarCell, farCellOf, copyNearToFar, blockoutSheet, cellAt, attachPoints, skullCentre, SLOT_ZONES, partsOf,
   LIGHTS, baseColour, shadeRamp, shadeCell, lintSheet, bakeClips, bakeManifest, sheetFileName, PART_VI, SHEET_VI, oldLayout, upgradeLayer } from './puppet.js';
 import { handles, handleAt, dragHandle, ankles, diffFrame, applyPoses, stalePoses, joinsIdle, posesJson, parsePoses,
   GROUPS, groupOfBone, inGroup, boneNear, fitView, zoomAt, toFigure } from './poseedit.js';
@@ -104,7 +104,8 @@ const nKeys=()=>clipObj().frames.length;
 const keyIndex=()=>Math.min(nKeys()-1,Math.floor(rig.t*clipObj().fps+1e-6));
 let ghostCache={t:-1,clip:'',only:null,px:null};
 function pose(){
-  const f=frameAt(clipObj(),rig.t), flaps=flapPoints(P,clipObj(),rig.t), sheets={head:sheetFor('head'),body:sheetFor('body')};
+  const f=frameAtSmooth(clipObj(),rig.t),   // xem trước nội suy cong, khớp với khung trung gian khi xuất ×2
+    flaps=flapPoints(P,clipObj(),rig.t), sheets={head:sheetFor('head'),body:sheetFor('body')};
   const only=rig.only && rig.part ? rig.part : null;
   // Chỉ miếng này thắng danh sách ẩn: đang soi riêng một miếng thì luôn thấy nó
   const fig=bake(P,sheets,f,box,{only, flaps, fill:rig.fill ? block : null, outline:rig.autoOutline, hide:only ? [] : rig.hidden, fold:foldTone});
@@ -524,12 +525,13 @@ function exportAll(){
   const sheets={head:sheetFor('head'),body:sheetFor('body')};
   if(!sheets.head && !sheets.body){ toast('Chọn ít nhất một sheet Đầu hoặc Thân để xuất.'); return; }
   const name=k=>{ const v=src[k]; return v==='block'?'khoi-mau':v==='none'||!v?null:v==='cur'?doc.name:(getLibraryItems()[v.slice(4)]?.name||doc.name); };
-  const baked=bakeClips(P,sheets,box,{outline:rig.autoOutline,fold:foldTone});
+  const inbetween=$('#rigInbetween')?.checked ? 2 : 1;
+  const baked=bakeClips(P,sheets,box,{outline:rig.autoOutline,fold:foldTone,inbetween});
   const files=baked.map(b=>({name:b.file, data:rgbaPngBytes(b.w,b.h,b.px)}));
   files.push({name:'puppet_bake.json', data:JSON.stringify(bakeManifest(P,box,baked,{head:name('head'),body:name('body')},{outline:rig.autoOutline}),null,2)});
   const zip=sanitizeFilename([name('head'),name('body')].filter(Boolean).join('_'),'roi')+'_roi.zip';
   offerDownload(makeZip(files),zip,'application/zip',$('#rigNote'));
-  toast('Đã xuất '+baked.length+' động tác, khung '+box.w+'×'+box.h+'.');
+  toast('Đã xuất '+baked.length+' động tác, khung '+box.w+'×'+box.h+(inbetween>1?', có khung trung gian ×2':'')+'.');
 }
 
 /* ---------------- file nhân vật (.json) ---------------- */
@@ -644,7 +646,7 @@ function paintPose(){
   const g=cv.getContext('2d'); g.imageSmoothingEnabled=false; g.clearRect(0,0,W,H);
   const c=clipObj(), i=keyIndex(), n=c.frames.length, sheets={head:sheetFor('head'),body:sheetFor('body')};
   // đang chỉnh dáng thì ô chưa vẽ luôn hiện khối mẫu: không có hình thì không biết đang kéo cái gì
-  const shot=t=>{ const px=bake(P,sheets,frameAt(c,t),B,{flaps:flapPoints(P,c,t),fill:block,outline:rig.autoOutline,hide:rig.hidden,fold:foldTone}).px;
+  const shot=t=>{ const px=bake(P,sheets,frameAtSmooth(c,t),B,{flaps:flapPoints(P,c,t),fill:block,outline:rig.autoOutline,hide:rig.hidden,fold:foldTone}).px;
     const k=document.createElement('canvas'); k.width=B.w; k.height=B.h;
     const im=k.getContext('2d').createImageData(B.w,B.h); new Uint32Array(im.data.buffer).set(px); k.getContext('2d').putImageData(im,0,0); return k; };
   const X=x=>v.ox+x*z, Y=y=>v.oy+y*z, put=img=>g.drawImage(img,X(-B.fx),Y(-B.fy),B.w*z,B.h*z);

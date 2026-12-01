@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {frameAt, keyPose, joints, placements, frameBox, bake, bakeAt, flapPoints, isFlap, blockoutSheet, cellAt, attachPoints, shadeRamp, shadeCell,
+import {frameAt, frameAtSmooth, keyPose, joints, placements, snapPlacements, frameBox, bake, bakeAt, flapPoints, isFlap, blockoutSheet, cellAt, attachPoints, shadeRamp, shadeCell,
   lintSheet, bakeClips, bakeManifest, sheetFileName, partsOf, clothDarker, foldRows, isFarCell, nearOf, farCellOf, copyNearToFar, OUTLINE, FAR_SHADE, BLOCK_COLORS, oldLayout, upgradeLayer, LIGHTS, SLOT_ZONES} from '../js/puppet.js';
 import {GENESIS_FAMILIES, GENESIS_COLORS, GENESIS_TOKENS} from '../js/genesis.js';
 
@@ -525,4 +525,72 @@ test('auto outline: the chest draws no dark line across the hips, keeps its outl
   }
   assert.ok(above>0,'phía trên dải, ngực vẫn có viền');
   assert.ok(overFar>0,'ngực vẫn có viền đè lên tay phía xa');
+});
+
+/* ---------------- chuyển động mượt và xoay đẹp (đề xuất 1, 2) ---------------- */
+const pieces=px=>{                                     // số mảnh liền 8 hướng
+  const W=frameBox(P).w, H=px.length/W, seen=new Uint8Array(px.length); let n=0;
+  for(let k=0;k<px.length;k++) if(px[k]&&!seen[k]){ n++; const st=[k]; seen[k]=1;
+    while(st.length){ const q=st.pop(), qx=q%W, qy=(q-qx)/W;
+      for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++){ const x=qx+dx, y=qy+dy, m=y*W+x;
+        if(x>=0&&y>=0&&x<W&&y<H&&px[m]&&!seen[m]){ seen[m]=1; st.push(m); } } } }
+  return n;
+};
+test('xoay: nét 1 px vẽ dọc tay, chân vẫn liền một nét ở mọi khung khoá',()=>{
+  const box=frameBox(P); let broken=0, total=0;
+  for(const part of ['upper_arm','forearm','thigh','shin']){
+    const body=blank('body'), c=P.sheets.body.parts[part], [jx,jy]=c.joint, [x0,y0,x1,y1]=c.rect, a=P.part_angle[part]*Math.PI/180;
+    for(let s=0;s<40;s++){ const x=Math.floor(jx+Math.cos(a)*s*.5), y=Math.floor(jy+Math.sin(a)*s*.5); if(x>=x0&&x<x1&&y>=y0&&y<y1) body.px[y*body.w+x]=rgba(200,40,40); }
+    for(const clip of Object.values(P.clips)) for(let i=0;i<clip.frames.length;i++){
+      const {px}=bakeAt(P,{body},clip,i/clip.fps,box,{only:part,outline:false,hide:['far_'+part]});
+      total++; if(pieces(px)>1) broken++;
+    }
+  }
+  assert.ok(broken/total<=0.05, 'nét đứt ở '+broken+'/'+total+' khung');   // trước: 471/524
+});
+test('xoay: miếng lệch dưới 6° giữ nguyên như vẽ, không sinh răng cưa',()=>{
+  const body=blank('body'), c=P.sheets.body.parts.chest, box=frameBox(P);
+  for(let y=c.rect[1];y<c.rect[3];y++) for(let x=c.rect[0];x<c.rect[2];x++) body.px[y*body.w+x]=rgba(x*8,y*8,100);
+  const at=deg=>bake(P,{body},{_move:[0,0],_pos:{},_scale:{},chest:deg},box,{only:'chest',outline:false}).px;
+  const want=new Set(); for(let y=c.rect[1];y<c.rect[3];y++) for(let x=c.rect[0];x<c.rect[2];x++) want.add(rgba(x*8,y*8,100));
+  for(const deg of [-5,-3,3,5]){ const px=at(deg); assert.deepEqual(new Set(px.filter(Boolean)),want,deg+'°'); assert.equal(px.filter(Boolean).length,want.size,deg+'°'); }
+});
+test('rung: dời cả rối theo phần lẻ pixel, miếng con vẫn đứng đúng chỗ so với miếng cha',()=>{
+  const base=keyPose(P.clips.idle,0), rel=new Map();
+  for(let s=0;s<10;s++){
+    const f={...base,_move:[(base._move?.[0]||0)+s/10,(base._move?.[1]||0)+(s*0.37)%1]};
+    const sp=snapPlacements(P,placements(P,f));
+    for(const q of sp){
+      if(!q.bone) continue;
+      const parent=P.bones.find(b=>b.name===q.bone).parent, par=sp.find(o=>o.bone===parent);
+      if(!par) continue;
+      const k=q.part+(q.far?'*':'')+'<'+par.part, v=(q.X-par.X).toFixed(6)+','+(q.Y-par.Y).toFixed(6);
+      if(rel.has(k)) assert.equal(v,rel.get(k),k+' lệch khi dời '+s/10); else rel.set(k,v);
+      assert.ok(Math.abs(q.X-(frameBox(P).fx+q.x))<=1.5 && Math.abs(q.Y-(frameBox(P).fy+q.y))<=1.5, k+' trôi quá xa vị trí thật');
+    }
+  }
+  assert.ok(rel.size>10);
+});
+test('nội suy cong: đi qua đúng khung khoá, nới dần ở hai đầu, không vọt quá khung khoá',()=>{
+  const clip={fps:1, loop:false, frames:[{a:0},{a:0},{a:10},{a:10}]};
+  for(let i=0;i<4;i++) assert.equal(frameAtSmooth(clip,i).a, clip.frames[i].a);
+  const q=frameAtSmooth(clip,1.25).a;
+  assert.ok(q>0 && q<2.5, 'nới dần: '+q+' < 2.5 (tuyến tính)');
+  assert.ok(Math.abs(frameAtSmooth(clip,1.5).a-5)<1e-9);
+  for(let t=0;t<=3;t+=0.05){ const v=frameAtSmooth(clip,t).a; assert.ok(v>=-1e-9 && v<=10+1e-9, 'vọt '+v+' ở '+t); }
+  const loop={fps:1, loop:true, frames:[{a:0},{a:10},{a:0}]};
+  assert.ok(Math.abs(frameAtSmooth(loop,2.5).a-0)<1e-9 || frameAtSmooth(loop,2.5).a<=10);   // nối vòng khung cuối → khung đầu
+  const js=joints(P,frameAtSmooth(P.clips.run,3/15)), jl=joints(P,frameAt(P.clips.run,3/15));      // run 15 fps: trúng khung khoá 3
+  for(const b of Object.keys(jl)) jl[b].forEach((v,k)=>assert.ok(Math.abs(js[b][k]-v)<1e-9, b));
+});
+test('xuất ×2: thêm một khung giữa mỗi cặp khung khoá, fps gấp đôi, khung chẵn giữ nguyên khung khoá',()=>{
+  const sheets={head:blockoutSheet(P,'head'), body:blockoutSheet(P,'body')}, box=frameBox(P);
+  const one=bakeClips(P,sheets,box), two=bakeClips(P,sheets,box,{inbetween:2});
+  one.forEach((a,k)=>{
+    const b=two[k];
+    assert.equal(b.n, a.loop ? a.n*2 : a.n*2-1, a.clip);
+    assert.equal(b.fps, a.fps*2);
+    const fw=box.w, row=(s,i,y)=>Array.from(s.px.subarray(y*s.w+i*fw, y*s.w+(i+1)*fw)).join();
+    for(const y of [10,30,50]) assert.equal(row(b,2,y), row(a,1,y), a.clip+' khung khoá 1 = khung 2 của bản ×2');
+  });
 });

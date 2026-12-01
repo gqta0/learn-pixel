@@ -35,6 +35,30 @@ export function frameAt(clip,t){
   return out;
 }
 export const keyPose=(clip,i)=>frameAt(clip,i/clip.fps);
+/* Như frameAt nhưng nội suy cong (Hermite đơn điệu, kiểu Fritsch–Carlson) qua bốn khung khoá quanh t:
+   đi qua đúng khung khoá, khớp nới dần khi đổi hướng, không vọt quá giá trị của hai khung kề.
+   frameAt giữ nội suy tuyến tính để khớp bản Python của game; hàm này dùng cho xem trước và khung trung gian. */
+export function frameAtSmooth(clip,t){
+  const fr=clip.frames, n=fr.length, f=t*clip.fps, i=Math.floor(f), u=f-i;
+  const at=k=>fr[clip.loop ? ((k%n)+n)%n : Math.max(0,Math.min(k,n-1))];
+  const k1=Math.min(i,n-1), K=[at(k1-1),fr[k1],at(clip.loop ? i+1 : Math.min(i+1,n-1)),at(clip.loop ? i+2 : Math.min(i+2,n-1))];
+  const h00=2*u*u*u-3*u*u+1, h10=u*u*u-2*u*u+u, h01=-2*u*u*u+3*u*u, h11=u*u*u-u*u;
+  const tan=(d0,d1)=>{ if(d0*d1<=0) return 0; const m=(d0+d1)/2, c=3*Math.min(Math.abs(d0),Math.abs(d1)); return Math.max(-c,Math.min(c,m)); };
+  const cubic=(p0,p1,p2,p3)=>{
+    if(u===0) return p1;
+    const d0=p1-p0, d1=p2-p1, d2=p3-p2;
+    return h00*p1+h10*tan(d0,d1)+h01*p2+h11*tan(d1,d2);
+  };
+  const mix=(vs)=>Array.isArray(vs[1]) ? vs[1].map((_,k)=>cubic(...vs.map(v=>v?.[k]??vs[1][k]))) : cubic(...vs.map(v=>v??vs[1]));
+  const out={};
+  for(const [k,v] of Object.entries(K[1])) if(typeof v==='number' || Array.isArray(v)) out[k]=mix(K.map(F=>F[k]));
+  for(const [key,rest] of [['_pos',[0,0]],['_scale',1]]){
+    const o={}, maps=K.map(F=>F[key]||{});
+    for(const m of new Set(maps.flatMap(Object.keys))) o[m]=mix(maps.map(M=>M[m]??rest));
+    out[key]=o;
+  }
+  return out;
+}
 /* {xương: [khớp x, khớp y, mút x, mút y]} — điểm chân ở (0, 0) */
 export function joints(P,f){
   const world={}, out={};
@@ -172,6 +196,25 @@ function source(P,p,cell=p.part){
 /* Đặt miếng sao cho tâm pixel trên sheet rơi đúng tâm pixel của khung (khớp lệch nửa pixel làm mép sinh pixel lẻ).
    fx/fy của khổ khung là số nguyên nên làm trên toạ độ quanh điểm chân là đủ. */
 const snap=(v,j)=>Math.round(v-j)+j;   // ≤ ½ px: frameBox không cần biết, test "ô tô kín không chạm mép" canh chuyện đó
+/* Làm tròn mọi miếng theo cùng phần lẻ với miếng gốc (hông): cả rối nhích nửa pixel thì mọi miếng đi cùng nhau,
+   không miếng nào lệch ±1 px so với miếng kề như khi mỗi miếng làm tròn riêng. Mỗi miếng vẫn cách vị trí thật ≤ 1 px. */
+/* gốc: vị trí thật của khớp hông và phần nguyên pixel của nó. Miếng khác = gốc + làm tròn khoảng cách tới gốc,
+   nên cả rối dời theo phần lẻ thì khoảng cách giữa các miếng không đổi. 1e-7: điểm rơi đúng ranh giới ½ pixel
+   luôn làm tròn cùng một chiều, không lật theo sai số dấu phẩy động khi cả rối dời. */
+function rootAnchor(P,list,jointOf){
+  const root=list.find(p=>p.bone===P.bones[0].name);
+  if(!root) return null;
+  const [jx,jy]=jointOf(root);
+  return {x:root.x, y:root.y, jx, jy, nx:Math.round(root.x-jx+1e-7), ny:Math.round(root.y-jy+1e-7)};
+}
+const snapRel=(v,j,r,rj,rn)=>r ? rj+rn+Math.round(v-r-(j-rj)+1e-7)+(j-rj) : snap(v,j);
+function snapXY(p,jx,jy,a){
+  return a ? [snapRel(p.x,jx,a.x,a.jx,a.nx), snapRel(p.y,jy,a.y,a.jy,a.ny)] : [snap(p.x,jx), snap(p.y,jy)];
+}
+export function snapPlacements(P,list,box=frameBox(P)){
+  const jointOf=p=>source(P,p).joint, a=rootAnchor(P,list,jointOf);
+  return list.map(p=>{ const [jx,jy]=jointOf(p), [x,y]=snapXY(p,jx,jy,a); return {...p, X:box.fx+x, Y:box.fy+y}; });
+}
 /* tư thế đủ cả vạt áo ở thời điểm t của clip */
 export const poseAt=(P,clip,t)=>({f:frameAt(clip,t), flaps:flapPoints(P,clip,t)});
 
@@ -194,6 +237,43 @@ export function frameBox(P){
 
 /* ---------------- ghép hình ---------------- */
 const solid=v=>(v>>>24)>0;
+/* Xoay kiểu RotSprite: phóng ô lên ×8 bằng Scale2x ba lần (giữ nét pixel, bo bậc thang thành đường chéo mịn),
+   rồi lấy màu ở đúng tâm điểm đã quay ngược. Nét 1 px không đứt, mắt / khoá thắt lưng không mất hay nhân đôi
+   như khi lấy thẳng pixel gần nhất. Kết quả nhớ theo ô (đổi nét vẽ thì mã băm đổi, tự làm lại). */
+export const SNAP_TURN=6;        // lệch dưới 6° so với góc vuông thì không xoay: gần thẳng là chỗ dễ sinh bậc thang xấu nhất
+function scale2x(src,w,h){
+  const W=w*2, out=new Uint32Array(W*h*2);
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+    const i=y*w+x, P0=src[i], A=y>0?src[i-w]:0, B=x<w-1?src[i+1]:0, C=x>0?src[i-1]:0, D=y<h-1?src[i+w]:0;
+    const o=(y*2)*W+x*2;
+    out[o]     = C===A && C!==D && A!==B ? A : P0;
+    out[o+1]   = A===B && A!==C && B!==D ? B : P0;
+    out[o+W]   = D===C && D!==B && C!==A ? C : P0;
+    out[o+W+1] = B===D && B!==A && D!==C ? D : P0;
+  }
+  return out;
+}
+const upCache=new WeakMap();
+function cellUp8(sh,rect){
+  const [x0,y0,x1,y1]=rect, w=x1-x0, h=y1-y0;
+  let hash=2166136261;
+  const cell=new Uint32Array(w*h);
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){ const v=sh.px[(y0+y)*sh.w+x0+x]; cell[y*w+x]=v; hash=Math.imul(hash^v,16777619); }
+  let m=upCache.get(sh.px); if(!m){ m=new Map(); upCache.set(sh.px,m); }
+  const key=rect.join(), hit=m.get(key);
+  if(hit && hit.hash===hash) return hit.img;
+  let px=cell, cw=w, ch=h;
+  for(let k=0;k<3;k++){ px=scale2x(px,cw,ch); cw*=2; ch*=2; }
+  const img={w:cw, px};
+  m.set(key,{hash,img});
+  return img;
+}
+/* góc quay sau khi bỏ lệch nhỏ quanh các góc vuông; vuông thì trả cos / sin đúng tuyệt đối */
+function turnOf(deg){
+  const a=((deg%360)+360)%360, k=Math.round(a/90)*90;
+  if(Math.abs(a-k)<SNAP_TURN){ const q=(k/90)%4; return {right:true, co:[1,0,-1,0][q], si:[0,1,0,-1][q]}; }
+  return {right:false, co:Math.cos(deg*RAD), si:Math.sin(deg*RAD)};
+}
 const darken=(v,k)=>rgba(Math.round((v&255)*k),Math.round(((v>>8)&255)*k),Math.round(((v>>16)&255)*k),v>>>24);
 /* sheets: {head:{w,h,px}, body:{w,h,px}} (px Uint32 ABGR như ImageData; thiếu = không vẽ).
    opt.only: chỉ ghép một miếng (cả phía gần lẫn xa) · opt.fill: {head,body} sheet thay cho ô còn trống ·
@@ -214,6 +294,7 @@ export function bake(P,sheets,f,box,opt={}){
   const marks=new Map(), markOf=(sh,kind)=>{ if(!marks.has(sh)) marks.set(sh,drawnMarks(P,sh,kind)); return marks.get(sh); };
   const list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]);
   const tone=opt.fold||clothDarker;               // opt.fold: màu → màu đậm hơn một bậc (trang vẽ đưa vào để bám bảng màu)
+  const anchor=rootAnchor(P,list,p=>source(P,p).joint);
   for(let g=0, k=0; g<P.draw_order.length; g++){
     gpx.fill(0); gwho.fill(0); gsrc.fill(0);
     let any=false, tuck=null;                      // tuck: mép trên của phần vạt thò ra từ dưới thân (toạ độ khung)
@@ -226,20 +307,21 @@ export function bake(P,sheets,f,box,opt={}){
       if((opt.only && opt.only!==cell && opt.only!==farCell) || hide.has(cell) || (farCell && hide.has(farCell))) continue;
       if(!sh) continue;
       const c=source(P,p,cell), [x0,y0,x1,y1]=c.rect, [jx,jy]=c.joint, rows=c.rows;
-      const co=Math.cos(p.turn*RAD), si=Math.sin(p.turn*RAD), X=box.fx+snap(p.x,jx), Y=box.fy+snap(p.y,jy);
+      const {right,co,si}=turnOf(p.turn), [sx0,sy0]=snapXY(p,jx,jy,anchor), X=box.fx+sx0, Y=box.fy+sy0;
+      const up=right || p.sway ? null : cellUp8(sh,c.rect);
       const r=Math.hypot(Math.max(jx-x0,x1-jx),Math.max(jy-y0,y1-jy))+1+(p.sway ? 2*Math.max(...p.sway.xs.map(Math.abs)) : 0);
       const id=names.indexOf(cell)+1, mk=markOf(sh,p.kind);
       if(p.sway && p.sway.i===0 && Number.isFinite(p.rows[0])) tuck=Y+(p.rows[0]-jy)*p.sway.vy/p.sway.seg;
       for(let oy=Math.max(0,Math.floor(Y-r)); oy<Math.min(H,Math.ceil(Y+r)); oy++)
         for(let ox=Math.max(0,Math.floor(X-r)); ox<Math.min(W,Math.ceil(X+r)); ox++){
           const dx=ox+0.5-X, dy=oy+0.5-Y;
-          let sx, sy;
+          let sx, sy, fx, fy;
           if(p.sway){                                                          // vạt áo: dời ngược theo đường cong về ô trên sheet
             const t=dy/p.sway.vy;
             sx=Math.floor(jx+dx-swayX(p.sway.xs,p.sway.i+t)); sy=Math.floor(jy+t*p.sway.seg);
-          }else{ sx=Math.floor(jx+dx*co+dy*si); sy=Math.floor(jy-dx*si+dy*co); }   // quay ngược về ô trên sheet
+          }else{ fx=jx+dx*co+dy*si; fy=jy-dx*si+dy*co; sx=Math.floor(fx); sy=Math.floor(fy); }   // quay ngược về ô trên sheet
           if(sx<x0||sy<y0||sx>=x1||sy>=y1 || (rows && (sy+0.5<rows[0]||sy+0.5>rows[1]))) continue;
-          const v=sh.px[sy*sh.w+sx], o=oy*W+ox, m=mk[sy*sh.w+sx];
+          const v=up ? up.px[Math.floor((fy-y0)*8)*up.w+Math.floor((fx-x0)*8)] : sh.px[sy*sh.w+sx], o=oy*W+ox, m=mk[sy*sh.w+sx];
           if(!solid(v)){ if(!gpx[o]) gsrc[o]|=m&NOTCH; continue; }
           const c0=p.sway && p.sway.folds.has(sy) ? tone(v) : v;               // nếp gấp của vạt: đậm thêm một tông
           gpx[o]=dark ? darken(c0,FAR_SHADE) : c0; gwho[o]=id; gsrc[o]=m; any=true;
@@ -279,7 +361,7 @@ export function bake(P,sheets,f,box,opt={}){
 export const bakeAt=(P,sheets,clip,t,box,opt={})=>bake(P,sheets,frameAt(clip,t),box,{...opt,flaps:flapPoints(P,clip,t)});
 /* Dấu của từng pixel trên sheet, xét trong ô của nó: TIP = pixel có ≤ 1 hàng xóm (mũi nhọn vẽ cố ý),
    DOT = chấm màu lẻ (bốn hàng xóm cùng một màu khác nó), NOTCH = khe 1 px (pixel trống có ≥ 3 hàng xóm). */
-const TIP=1, DOT=2, NOTCH=4;
+const TIP=1, DOT=2, NOTCH=4, LINE=8;   // LINE: pixel của nét thẳng 1 px (hai hàng xóm đối nhau, hai phía kia trống)
 function drawnMarks(P,sh,kind){
   const m=new Uint8Array(sh.w*sh.h);
   for(const c of Object.values(P.sheets[kind].parts)){
@@ -288,6 +370,8 @@ function drawnMarks(P,sh,kind){
       const v=at(x,y), ns=[at(x-1,y),at(x+1,y),at(x,y-1),at(x,y+1)], n=ns.filter(solid).length;
       if(!solid(v)){ if(n>=3) m[y*sh.w+x]=NOTCH; continue; }
       if(n<=1) m[y*sh.w+x]|=TIP;
+      if(n===2 && ((ns[0]&&ns[1]&&!solid(ns[2])&&!solid(ns[3])) || (ns[2]&&ns[3]&&!solid(ns[0])&&!solid(ns[1])))
+        && solid(ns[0])===solid(ns[1])) m[y*sh.w+x]|=LINE;
       if(n===4 && ns.every(q=>q===ns[0]) && ns[0]!==v) m[y*sh.w+x]|=DOT;
     }
   }
@@ -304,7 +388,7 @@ function cleanTurn(px,who,src,W,H){
     if(x>0&&px[i-1]) on.push(i-1); if(x<W-1&&px[i+1]) on.push(i+1);
     if(y>0&&px[i-W]) on.push(i-W); if(y<H-1&&px[i+W]) on.push(i+W);
     if(px[i]){
-      if(on.length<=1 && !(src[i]&TIP)) set.push([i,-1]);
+      if(on.length<=1 && !(src[i]&(TIP|LINE))) set.push([i,-1]);
       else if(on.length===4 && !(src[i]&DOT) && px[on[0]]!==px[i] && on.every(j=>px[j]===px[on[0]])) set.push([i,on[0]]);
     } else if(on.length>=3 && !(src[i]&NOTCH)) set.push([i,on[0]]);
   }
@@ -581,15 +665,19 @@ export function lintSheet(P,kind,px,palette){
 /* ---------------- xuất ---------------- */
 export const sheetFileName=(clip,box,n)=>clip+'_'+box.w+'x'+box.h+'_'+n+'f.png';
 /* mọi clip, mỗi clip một hàng khung khoá: [{clip, n, fps, loop, w, h, px}] */
-/* opt.outline=false: không thêm viền máy (người vẽ tự vẽ viền vào miếng) */
+/* opt.outline=false: không thêm viền máy (người vẽ tự vẽ viền vào miếng)
+   opt.inbetween=2: thêm một khung giữa mỗi cặp khung khoá (nội suy cong), fps gấp đôi để clip dài như cũ */
 export function bakeClips(P,sheets,box=frameBox(P),opt={}){
+  const k=Math.max(1,Math.floor(opt.inbetween||1));
   return Object.entries(P.clips).map(([name,clip])=>{
-    const n=clip.frames.length, W=box.w*n, px=new Uint32Array(W*box.h);
+    const keys=clip.frames.length, n=k===1 ? keys : (clip.loop ? keys*k : (keys-1)*k+1), fps=clip.fps*k;
+    const W=box.w*n, px=new Uint32Array(W*box.h);
     for(let i=0;i<n;i++){
-      const f=bakeAt(P,sheets,clip,i/clip.fps,box,{outline:opt.outline,fold:opt.fold}).px;
+      const t=i/fps, o={outline:opt.outline,fold:opt.fold};
+      const f=(k===1 ? bakeAt(P,sheets,clip,t,box,o) : bake(P,sheets,frameAtSmooth(clip,t),box,{...o,flaps:flapPoints(P,clip,t)})).px;
       for(let y=0;y<box.h;y++) px.set(f.subarray(y*box.w,(y+1)*box.w), y*W+i*box.w);
     }
-    return {clip:name, n, fps:clip.fps, loop:!!clip.loop, w:W, h:box.h, px, file:sheetFileName(name,box,n)};
+    return {clip:name, n, fps, loop:!!clip.loop, w:W, h:box.h, px, file:sheetFileName(name,box,n)};
   });
 }
 export function bakeManifest(P,box,baked,names={},opt={}){
