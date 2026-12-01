@@ -177,11 +177,12 @@ function source(P,p,cell=p.part){
 /* Đặt miếng sao cho tâm pixel trên sheet rơi đúng tâm pixel của khung (khớp lệch nửa pixel làm mép sinh pixel lẻ).
    fx/fy của khổ khung là số nguyên nên làm trên toạ độ quanh điểm chân là đủ. */
 const snap=(v,j)=>Math.round(v-j)+j;   // ≤ ½ px: frameBox không cần biết, test "ô tô kín không chạm mép" canh chuyện đó
-/* Khâu khớp (opt.jointBridge): mọi miếng làm tròn theo cùng phần lẻ với miếng gốc (hông). Cả rối nhích nửa pixel thì
+/* Khâu khớp (opt.jointBridge): mọi miếng làm tròn theo cùng phần lẻ với miếng gần gốc nhất (hông, không ghép hông thì ngực). Cả rối nhích nửa pixel thì
    mọi miếng đi cùng nhau, không miếng nào lệch ±1 px so với miếng kề như khi làm tròn riêng; mỗi miếng vẫn cách chỗ thật ≤ 1 px.
    1e-7: số lẻ đúng nửa pixel cộng dồn sai số thì cha và con vẫn làm tròn cùng phía. */
 function rootAnchor(P,list){
-  const root=list.find(p=>p.bone===P.bones[0].name); if(!root) return null;
+  const rank=new Map(P.bones.map((b,i)=>[b.name,i]));     // miếng gần gốc nhất đang ghép: hông, bỏ hông thì ngực
+  const root=list.filter(p=>rank.has(p.bone)).sort((a,b)=>rank.get(a.bone)-rank.get(b.bone))[0]; if(!root) return null;
   const [jx,jy]=source(P,root).joint;
   return {x:root.x, y:root.y, jx, jy, nx:Math.round(root.x-jx+1e-7), ny:Math.round(root.y-jy+1e-7)};
 }
@@ -565,6 +566,8 @@ export function blockoutSheet(P,kind,{far=false}={}){
 }
 
 /* ---------------- hướng dẫn trên sheet ---------------- */
+/* miếng có được ghép lên rối không (ô xa theo ô gần của nó) — ô Hông còn trên sheet nhưng không ghép: ngực mọc thẳng từ hông */
+export const isDrawn=(P,part)=>P.draw_order.some(g=>g.some(e=>e.part===nearOf(P,part)));
 export function cellAt(P,kind,x,y){
   for(const [part,c] of Object.entries(P.sheets[kind].parts))
     if(x>=c.rect[0]&&y>=c.rect[1]&&x<c.rect[2]&&y<c.rect[3]) return part;
@@ -669,7 +672,7 @@ export function lintSheet(P,kind,px,palette){
     if(!has) continue;
     if(cols.size>6) many.push(PART_VI[part]+' ('+cols.size+')');
     if(edgeDark>=3) dark.push(PART_VI[part]);
-    if(JOINT_CHECK.includes(nearOf(P,part))){
+    if(JOINT_CHECK.includes(nearOf(P,part)) && isDrawn(P,part)){
       const [jx,jy]=c.joint;
       let near=false;
       for(let y=Math.floor(jy-1.5);y<=Math.ceil(jy+1.5)&&!near;y++) for(let x=Math.floor(jx-1.5);x<=Math.ceil(jx+1.5);x++)

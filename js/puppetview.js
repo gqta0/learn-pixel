@@ -17,7 +17,7 @@ import { characterJson, parseCharacter } from './charfile.js';
 import { decodeProject, sanitizeFilename } from './manifest.js';
 import { makeZip } from './zip.js';
 import { rgbaPngBytes, offerDownload } from './savefile.js';
-import { frameAt, joints, flapPoints, frameBox, bake, bakeAt, createPaletteStylist, isFarCell, farCellOf, copyNearToFar, blockoutSheet, cellAt, attachPoints, skullCentre, SLOT_ZONES, partsOf,
+import { frameAt, joints, isDrawn, flapPoints, frameBox, bake, bakeAt, createPaletteStylist, isFarCell, farCellOf, copyNearToFar, blockoutSheet, cellAt, attachPoints, skullCentre, SLOT_ZONES, partsOf,
   LIGHTS, baseColour, shadeRamp, shadeCell, lintSheet, bakeClips, bakeManifest, sheetFileName, PART_VI, SHEET_VI, oldLayout, upgradeLayer } from './puppet.js';
 import { handles, handleAt, dragHandle, ankles, diffFrame, applyPoses, stalePoses, joinsIdle, posesJson, parsePoses,
   GROUPS, groupOfBone, inGroup, boneNear, fitView, zoomAt, toFigure } from './poseedit.js';
@@ -254,7 +254,7 @@ function updateShow(){
 
 function paintShow(){
   if(!P) return;
-  const el=$('#rigShow'), parts=partsOf(P), placed=new Set();
+  const el=$('#rigShow'), parts=partsOf(P).filter(part=>isDrawn(P,part)), placed=new Set();
   rig.hidden=rig.hidden.filter(part=>parts.includes(part));
   el.replaceChildren();
   const add=(part,row,column,span)=>{

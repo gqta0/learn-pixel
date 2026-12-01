@@ -52,13 +52,13 @@ test('turn rotates one bone about its joint and carries its children',()=>{
 test('moving or leaning the hips with the feet pinned leaves both ankles where they were',()=>{
   const f=key('punch',4), J=joints(P,f);
   const low=moveHips(P,f,1.5,5), L=joints(P,low);       // sink first: a straight leg has no slack to give a lean
-  const lean=leanHips(P,low,[L.chest[0],L.chest[1]],[L.chest[0]+1.5,L.chest[1]]), K=joints(P,lean);
+  const lean=leanHips(P,low,[L.pelvis[2],L.pelvis[3]],[L.pelvis[2]+1.5,L.pelvis[3]]), K=joints(P,lean);
   for(const foot of ['near_foot','far_foot']){
     assert.ok(dist(L[foot],J[foot])<0.05, foot+' slid '+dist(L[foot],J[foot])+' when the hips moved');
     assert.ok(dist(K[foot],J[foot])<0.05, foot+' slid '+dist(K[foot],J[foot])+' when the body leaned');
   }
   assert.ok(near(L.pelvis[0],J.pelvis[0]+1.5) && near(L.pelvis[1],J.pelvis[1]+5));
-  assert.ok(K.chest[0]>L.chest[0]+0.3);
+  assert.ok(K.pelvis[2]>L.pelvis[2]+0.3 && K.head[0]>L.head[0]+0.3);
   const free=joints(P,moveHips(P,f,2,3,false));
   assert.ok(near(free.near_foot[0],J.near_foot[0]+2) && near(free.near_foot[1],J.near_foot[1]+3));
 });
