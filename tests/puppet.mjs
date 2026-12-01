@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {frameAt, keyPose, joints, placements, frameBox, bake, bakeAt, flapPoints, isFlap, blockoutSheet, cellAt, attachPoints, shadeRamp, shadeCell,
+import {frameAt, keyPose, joints, placements, snapPlacements, frameBox, bake, bakeAt, flapPoints, isFlap, blockoutSheet, cellAt, attachPoints, shadeRamp, shadeCell,
   lintSheet, bakeClips, bakeManifest, sheetFileName, partsOf, clothDarker, foldRows, isFarCell, nearOf, farCellOf, copyNearToFar, OUTLINE, FAR_SHADE, BLOCK_COLORS, oldLayout, upgradeLayer, LIGHTS, SLOT_ZONES} from '../js/puppet.js';
 import {GENESIS_FAMILIES, GENESIS_COLORS, GENESIS_TOKENS} from '../js/genesis.js';
 
@@ -742,4 +742,30 @@ test('xoay: nét 1 px vẽ dọc tay, chân vẫn liền một nét ở mọi kh
     }
   }
   assert.ok(broken/total<=0.05, 'nét đứt ở '+broken+'/'+total+' khung');   // không có dấu LINE: 472/524
+});
+test('RotSprite: miếng lệch dưới 6° so với góc vuông giữ nguyên như vẽ, không sinh răng cưa',()=>{
+  const body=blank('body'), c=P.sheets.body.parts.chest, box=frameBox(P);
+  for(let y=c.rect[1];y<c.rect[3];y++) for(let x=c.rect[0];x<c.rect[2];x++) body.px[y*body.w+x]=rgba(x*8,y*8,100);
+  const at=(deg,opt)=>bake(P,{body},{_move:[0,0],_pos:{},_scale:{},chest:deg},box,{only:'chest',outline:false,...opt}).px;
+  const want=new Set(); for(let y=c.rect[1];y<c.rect[3];y++) for(let x=c.rect[0];x<c.rect[2];x++) want.add(rgba(x*8,y*8,100));
+  for(const deg of [-5,-3,3,5]){ const px=at(deg,{rotSprite:true}); assert.deepEqual(new Set(px.filter(Boolean)),want,deg+'°'); assert.equal(px.filter(Boolean).length,want.size,deg+'°'); }
+  assert.notEqual(at(5,{}).filter(Boolean).length, want.size, 'tắt RotSprite: vẫn xoay như bản gốc');
+});
+test('khâu khớp: dời cả rối theo phần lẻ pixel, miếng con vẫn đứng đúng chỗ so với miếng cha',()=>{
+  const base=keyPose(P.clips.idle,0), box=frameBox(P), rel=new Map();
+  let rawMoved=0;
+  for(let s=0;s<10;s++){
+    const f={...base,_move:[(base._move?.[0]||0)+s/10,(base._move?.[1]||0)+(s*0.37)%1]}, list=placements(P,f);
+    const sp=snapPlacements(P,list,box,{jointBridge:true}), raw=snapPlacements(P,list,box);
+    sp.forEach((q,k)=>{
+      if(!q.bone) return;
+      const parent=P.bones.find(b=>b.name===q.bone).parent, pi=sp.findIndex(o=>o.bone===parent);
+      if(pi<0) return;
+      const key=q.part+(q.far?'*':'')+'<'+sp[pi].part, v=(q.X-sp[pi].X).toFixed(6)+','+(q.Y-sp[pi].Y).toFixed(6);
+      const r=(raw[k].X-raw[pi].X).toFixed(6)+','+(raw[k].Y-raw[pi].Y).toFixed(6);
+      if(rel.has(key)){ assert.equal(v,rel.get(key).v,key+' lệch khi dời '+s/10); if(r!==rel.get(key).r) rawMoved++; } else rel.set(key,{v,r});
+      assert.ok(Math.abs(q.X-(box.fx+q.x))<=1.5 && Math.abs(q.Y-(box.fy+q.y))<=1.5, key+' trôi quá xa vị trí thật');
+    });
+  }
+  assert.ok(rel.size>10 && rawMoved>0, 'làm tròn từng miếng riêng thì có lệch: '+rawMoved);
 });

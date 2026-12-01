@@ -177,6 +177,29 @@ function source(P,p,cell=p.part){
 /* Đặt miếng sao cho tâm pixel trên sheet rơi đúng tâm pixel của khung (khớp lệch nửa pixel làm mép sinh pixel lẻ).
    fx/fy của khổ khung là số nguyên nên làm trên toạ độ quanh điểm chân là đủ. */
 const snap=(v,j)=>Math.round(v-j)+j;   // ≤ ½ px: frameBox không cần biết, test "ô tô kín không chạm mép" canh chuyện đó
+/* Khâu khớp (opt.jointBridge): mọi miếng làm tròn theo cùng phần lẻ với miếng gốc (hông). Cả rối nhích nửa pixel thì
+   mọi miếng đi cùng nhau, không miếng nào lệch ±1 px so với miếng kề như khi làm tròn riêng; mỗi miếng vẫn cách chỗ thật ≤ 1 px.
+   1e-7: số lẻ đúng nửa pixel cộng dồn sai số thì cha và con vẫn làm tròn cùng phía. */
+function rootAnchor(P,list){
+  const root=list.find(p=>p.bone===P.bones[0].name); if(!root) return null;
+  const [jx,jy]=source(P,root).joint;
+  return {x:root.x, y:root.y, jx, jy, nx:Math.round(root.x-jx+1e-7), ny:Math.round(root.y-jy+1e-7)};
+}
+const snapRel=(v,j,r,rj,rn)=>rj+rn+Math.round(v-r-(j-rj)+1e-7)+(j-rj);
+const snapXY=(p,jx,jy,a)=>a ? [snapRel(p.x,jx,a.x,a.jx,a.nx), snapRel(p.y,jy,a.y,a.jy,a.ny)] : [snap(p.x,jx), snap(p.y,jy)];
+/* chỗ đặt từng miếng trong khung (X, Y) như bake làm tròn */
+export function snapPlacements(P,list,box=frameBox(P),opt={}){
+  const a=opt.jointBridge ? rootAnchor(P,list) : null;
+  return list.map(p=>{ const [jx,jy]=source(P,p).joint, [x,y]=snapXY(p,jx,jy,a); return {...p, X:box.fx+x, Y:box.fy+y}; });
+}
+/* RotSprite (opt.rotSprite): lệch dưới SNAP_TURN so với góc vuông thì quay đúng góc vuông — gần thẳng là chỗ phóng ×8
+   rồi xoay dễ sinh bậc thang xấu nhất; góc vuông thì cos / sin đúng tuyệt đối, miếng giữ nguyên như vẽ. */
+const SNAP_TURN=6;
+function turnOf(deg){
+  const a=((deg%360)+360)%360, k=Math.round(a/90)*90;
+  if(Math.abs(a-k)<SNAP_TURN){ const q=(k/90)%4; return {right:true, co:[1,0,-1,0][q], si:[0,1,0,-1][q]}; }
+  return {right:false, co:Math.cos(deg*RAD), si:Math.sin(deg*RAD)};
+}
 /* tư thế đủ cả vạt áo ở thời điểm t của clip */
 export const poseAt=(P,clip,t,opt={})=>({f:frameAt(clip,t,opt), flaps:flapPoints(P,clip,t,opt)});
 
@@ -219,6 +242,7 @@ export function bake(P,sheets,f,box,opt={}){
   const marks=new Map(), markOf=(sh,kind)=>{ if(!marks.has(sh)) marks.set(sh,drawnMarks(P,sh,kind)); return marks.get(sh); };
   const boneMap=new Map(P.bones.map(b=>[b.name,b]));
   const pose=joints(P,f), list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]);
+  const anchor=opt.jointBridge ? rootAnchor(P,list) : null;
   const needStylist=!!(opt.stylist || opt.rampFar || opt.dynamicLight || opt.contactAO || opt.selOut);
   const stylist=needStylist ? (opt.stylist || createPaletteStylist(opt.palette||[],opt.tokens||{},OUTLINE_HEX)) : null;
   const lightVec=Array.isArray(opt.dynamicLight) ? opt.dynamicLight : (opt.lightVec || [-1,-1]);
@@ -243,12 +267,9 @@ export function bake(P,sheets,f,box,opt={}){
       if(!sh) continue;
       const c=source(P,p,cell), [x0,y0,x1,y1]=c.rect, [jx,jy]=c.joint, rows=c.rows;
       const bMeta=p.bone ? boneMap.get(p.bone) : null, par=bMeta?.parent ? chain.get(bMeta.parent) : null;
-      // Snapping phân cấp: xương con trong cùng chi ưu tiên làm tròn cùng hướng với xương cha để khớp không xé lệch 1 px
-      const snapX=par && opt.jointBridge ? Math.round(p.x+par.dsx*0.35-jx)+jx : snap(p.x,jx);
-      const snapY=par && opt.jointBridge ? Math.round(p.y+par.dsy*0.35-jy)+jy : snap(p.y,jy);
-      const co=Math.cos(p.turn*RAD), si=Math.sin(p.turn*RAD), X=box.fx+snapX, Y=box.fy+snapY;
-      const turnDeg=((p.turn%360)+540)%360-180;
-      const useRot=!!opt.rotSprite && !p.sway && Math.abs(turnDeg)>0.05;
+      const [snapX,snapY]=snapXY(p,jx,jy,anchor), X=box.fx+snapX, Y=box.fy+snapY;
+      const {right,co,si}=opt.rotSprite ? turnOf(p.turn) : {right:false, co:Math.cos(p.turn*RAD), si:Math.sin(p.turn*RAD)};
+      const useRot=!!opt.rotSprite && !p.sway && !right;
       const up=useRot ? upscaledCell(sh,c.rect) : null;
       const hasHair=!!(opt.hair && p.kind==='head' && p.part!=='head');
       const r=Math.hypot(Math.max(jx-x0,x1-jx),Math.max(jy-y0,y1-jy))+1+(p.sway ? 2*Math.max(...p.sway.xs.map(Math.abs)) : 0)+(hasHair ? 4 : 0);
@@ -295,7 +316,7 @@ export function bake(P,sheets,f,box,opt={}){
           if(fillJointBridge(gpx,gwho,W,H,kx,ky,rFillet,dark ? farShade(col) : col,id)) any=true;
         }
         const [bjx,bjy,btx,bty]=pose[p.bone];
-        chain.set(p.bone,{sh,cell,c,X,Y,dsx:snapX-p.x,dsy:snapY-p.y,tipX:X+(btx-bjx),tipY:Y+(bty-bjy)});
+        chain.set(p.bone,{sh,cell,c,X,Y,tipX:X+(btx-bjx),tipY:Y+(bty-bjy)});
       }
     }
     if(!any) continue;
