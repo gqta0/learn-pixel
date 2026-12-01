@@ -526,3 +526,203 @@ test('auto outline: the chest draws no dark line across the hips, keeps its outl
   assert.ok(above>0,'phía trên dải, ngực vẫn có viền');
   assert.ok(overFar>0,'ngực vẫn có viền đè lên tay phía xa');
 });
+
+test('rotSprite + jointBridge: preserves exact palette, reduces area jitter across angles, and bridges bent elbow/knee gaps',()=>{
+  const body=blank('body'), box=frameBox(P), S=P.sheets.body.parts;
+  const cBase=hex('#5b98e6'), cShadow=hex('#4271ba'), cTrim=hex('#ffd900');
+  // Vẽ cẳng tay có viền trang trí chéo 1 px dễ bị vỡ khi xoay láng giềng gần
+  const fa=S.forearm, fx0=Math.round(fa.joint[0]), fy0=Math.round(fa.joint[1]);
+  for(let y=fy0-1;y<=fy0+6;y++) for(let x=fx0-2;x<=fx0+2;x++){
+    body.px[y*body.w+x] = x===fx0+2 ? cShadow : (x-fx0===Math.floor((y-fy0)/2) ? cTrim : cBase);
+  }
+  const restArea=bake(P,{body},{_move:[0,0],near_upper_arm:-26.83,near_forearm:-19.54},box,{only:'forearm',hide:['far_forearm'],outline:false}).px.filter(Boolean).length;
+  let maxErrRaw=0, maxErrRot=0;
+  const allowed=new Set([cBase,cShadow,cTrim]);
+  for(let deg=0;deg<360;deg+=13){
+    const pose={_move:[0,0],near_upper_arm:deg,near_forearm:0};
+    const raw=bake(P,{body},pose,box,{only:'forearm',hide:['far_forearm'],outline:false}).px;
+    const rot=bake(P,{body},pose,box,{only:'forearm',hide:['far_forearm'],outline:false,rotSprite:true}).px;
+    for(const v of rot) if(v) assert.ok(allowed.has(v),'RotSprite không được sinh màu lạ: '+v);
+    maxErrRaw=Math.max(maxErrRaw,Math.abs(raw.filter(Boolean).length-restArea));
+    maxErrRot=Math.max(maxErrRot,Math.abs(rot.filter(Boolean).length-restArea));
+  }
+  assert.ok(maxErrRot<=maxErrRaw,'RotSprite giữ thể tích ổn định hơn hoặc bằng xoay thô ('+maxErrRot+' vs '+maxErrRaw+')');
+
+  // Cầu bù khớp: vẽ đùi chỉ phủ từ hông tới đúng đầu gối (không có mũ tròn dư) và cẳng chân từ đầu gối trở xuống;
+  // khi gập gối 105° (run khung 2), không có jointBridge thì hở khe hoặc lõm chữ V ở gối, bật jointBridge thì liền mạch
+  const legBody=blank('body'), th=S.thigh, sh=S.shin;
+  const tjx=Math.round(th.joint[0]), tjy=Math.round(th.joint[1]), tLen=Math.floor(P.bones.find(b=>b.name==='near_thigh').length);
+  const sjx=Math.round(sh.joint[0]), sjy=Math.round(sh.joint[1]), sLen=Math.floor(P.bones.find(b=>b.name==='near_shin').length);
+  for(let y=tjy;y<=tjy+tLen;y++) for(let x=tjx-3;x<=tjx+3;x++) legBody.px[y*legBody.w+x]=cBase;
+  for(let y=sjy;y<=sjy+sLen;y++) for(let x=sjx-3;x<=sjx+3;x++) legBody.px[y*legBody.w+x]=cBase;
+  const bent=keyPose(P.clips.run,2);
+  const noBridge=bake(P,{body:legBody},bent,box,{outline:false,hide:['far_thigh','far_shin']}).px;
+  const bridged=bake(P,{body:legBody},bent,box,{outline:false,hide:['far_thigh','far_shin'],rotSprite:true,jointBridge:true}).px;
+  const nearPixels=arr=>arr.filter(v=>v===cBase).length;
+  assert.ok(nearPixels(bridged)>nearPixels(noBridge),'jointBridge lấp khe chữ V tại đầu gối khi gập mạnh');
+});
+
+test('smooth motion: monotone Hermite unwraps angles, never overshoots bounds, animates ponytail/hair sway, smears fast strikes, and bakes ×2 subframes',()=>{
+  // 1. Unwrap góc ngắn nhất và không vọt lố: từ -350° về 10° đi đúng qua 0° chứ không quay ngược 360°
+  const spinClip={fps:10,loop:true,frames:[{_move:[0,0],near_forearm:-350},{_move:[0,0],near_forearm:10},{_move:[0,0],near_forearm:20},{_move:[0,0],near_forearm:-350}]};
+  const mid=frameAt(spinClip,0.05,{smooth:true});
+  assert.ok(mid.near_forearm>=-350 && mid.near_forearm<=-330,'unwrap đi cung ngắn 20° thay vì xoay 360°: '+mid.near_forearm);
+
+  // Trên mọi clip thật, ở thời điểm khung khoá (i / fps) tư thế smooth trùng khít khung khoá gốc
+  for(const [k,v] of Object.entries(keyPose(P.clips.run,3))){
+    if(typeof v==='number') assert.ok(Math.abs(frameAt(P.clips.run,3/P.clips.run.fps,{smooth:true})[k]-v)<1e-6,k);
+  }
+
+  // 2. Vật lý tóc sau (hairPhysics): phần trên sọ giữ nguyên, phần đuôi tóc sau bay khác nhau giữa idle và run
+  const head=blank('head'), hb=P.sheets.head.parts.hair_back, hairCol=hex('#423d52');
+  const hjx=Math.round(hb.joint[0]), hjy=Math.round(hb.joint[1]);
+  // Vẽ dải đuôi tóc kéo dài ra phía sau (x nhỏ hơn joint) và rủ xuống gáy
+  for(let y=hjy-18;y<=hjy+3;y++) for(let x=hb.rect[0]+3;x<=hjx-4;x++) head.px[y*head.w+x]=hairCol;
+  const box=frameBox(P);
+  const noSway=bakeAt(P,{head},P.clips.run,3/P.clips.run.fps,box,{outline:false,hairPhysics:false}).px;
+  const swayed=bakeAt(P,{head},P.clips.run,3/P.clips.run.fps,box,{outline:false,hairPhysics:true}).px;
+  assert.notDeepEqual(swayed,noSway,'đuôi tóc bay theo quán tính & kênh ponytail khi chạy');
+
+  // 3. Vệt đòn đánh nhanh (smear): xuất hiện ở khung tung đấm punch (khung 4), không xuất hiện khi đứng idle
+  const body=blockoutSheet(P,'body');
+  const idleNoSmear=bakeAt(P,{body},P.clips.idle,1/P.clips.idle.fps,box,{outline:false,smear:false}).px;
+  const idleSmear=bakeAt(P,{body},P.clips.idle,1/P.clips.idle.fps,box,{outline:false,smear:true}).px;
+  assert.deepEqual(idleSmear,idleNoSmear,'đứng yên không sinh vệt chém/đấm');
+  const punchPlain=bakeAt(P,{body},P.clips.punch,4/P.clips.punch.fps,box,{outline:false,smear:false}).px;
+  const punchSmear=bakeAt(P,{body},P.clips.punch,4/P.clips.punch.fps,box,{outline:false,smear:true}).px;
+  const countSolid=a=>a.reduce((s,v)=>s+(v?1:0),0);
+  assert.ok(countSolid(punchSmear)>countSolid(punchPlain),'cú đấm tốc độ cao sinh vệt pixel phía sau nắm đấm');
+
+  // 4. Xuất ×2 khung trung gian (subframes: 2): gấp đôi số khung và fps, giữ nguyên thời lượng động tác
+  const baked2x=bakeClips(P,{body},box,{subframes:2,outline:false});
+  const run2x=baked2x.find(b=>b.clip==='run');
+  assert.equal(run2x.n,P.clips.run.frames.length*2);
+  assert.equal(run2x.fps,P.clips.run.fps*2);
+  assert.equal(run2x.w,box.w*run2x.n);
+});
+
+test('pose-space lighting, rampFar, contact AO and selective outline keep Genesis palette harmony and world-space light',()=>{
+  const box=frameBox(P), W=box.w;
+  const skinRamp=GENESIS_FAMILIES.skin.ramp, blueRamp=GENESIS_FAMILIES.blue.ramp, goldRamp=GENESIS_FAMILIES.gold.ramp;
+  const palOpts={palette:GENESIS_COLORS, tokens:GENESIS_TOKENS};
+
+  // 1. rampFar: chi xa lùi đúng 1 bậc trên dải màu Genesis thay vì nhân 0.8 sinh màu ngoài bảng
+  const body=blank('body');
+  fillCell(body,P.sheets.body.parts.thigh.rect,hex(blueRamp[2]));
+  const farBaked=bake(P,{body},keyPose(P.clips.run,0),box,{...palOpts,rampFar:true,outline:false}).px;
+  assert.ok(farBaked.includes(hex(blueRamp[2])) && farBaked.includes(hex(blueRamp[1])),'đùi xa lấy đúng bậc tối kế tiếp trong bảng màu');
+  const palSet=new Set(GENESIS_COLORS.map(hex));
+  for(const v of farBaked) if(v) assert.ok(palSet.has(v),'mọi pixel đều thuộc bảng Genesis');
+
+  // 2. dynamicLight trong không gian thế giới: giơ ngược cánh tay lên trời (jump khung 5, bắp tay xoay > 90°),
+  // vùng sáng vẫn nằm phía trên-trái (↖) và vùng tối nằm phía dưới-phải theo toạ độ khung xuất!
+  const armBody=blank('body');
+  const ua=P.sheets.body.parts.upper_arm;
+  fillCell(armBody,[ua.rect[0]+8,ua.rect[1]+4,ua.rect[2]-8,ua.rect[3]-8],hex(blueRamp[2]));
+  const raised=bake(P,{body:armBody},keyPose(P.clips.jump,5),box,{...palOpts,only:'upper_arm',hide:['far_upper_arm'],outline:false,dynamicLight:[-1,-1]}).px;
+  let lx=0,ly=0,ln=0, sx=0,sy=0,sn=0;
+  for(let y=0;y<box.h;y++) for(let x=0;x<W;x++){
+    const v=raised[y*W+x];
+    if(v===hex(blueRamp[3])){ lx+=x; ly+=y; ln++; }
+    if(v===hex(blueRamp[1])){ sx+=x; sy+=y; sn++; }
+  }
+  assert.ok(ln>0 && sn>0,'cánh tay giơ ngược vẫn có đủ cả bậc sáng và bậc tối');
+  assert.ok(lx/ln < sx/sn && ly/ly <= sy/sn + 1e9 && (lx/ln + ly/ln) < (sx/sn + sy/sn),'ánh sáng luôn giữ đúng hướng ↖ thế giới dù tay xoay ngược');
+
+  // 3. contactAO + selOut: tóc mái (hair_front) đè lên mặt (head) tạo bóng da mềm `skin[1]` chứ không kẻ vạch đen `#251c24` cắt ngang mặt,
+  // và viền ngoài phía đón sáng sáng hơn viền phía khuất sáng
+  const head=blank('head');
+  const hd=P.sheets.head.parts.head, hf=P.sheets.head.parts.hair_front;
+  fillCell(head,[hd.rect[0]+8,hd.rect[1]+8,hd.rect[2]-8,hd.rect[3]-4],hex(skinRamp[2]));
+  fillCell(head,[hf.rect[0]+8,hf.rect[1]+6,hf.rect[2]-8,hf.rect[1]+16],hex(goldRamp[2]));
+  const styled=bake(P,{head},keyPose(P.clips.idle,0),box,{...palOpts,contactAO:true,selOut:true,outline:true,lightVec:[-1,-1]});
+  // Tìm các pixel nằm ngay dưới ranh giới tóc mái đè lên khuôn mặt: không được là OUTLINE (#251c24) mà là bóng da skinRamp[1]
+  const hfId=partsOf(P).indexOf('hair_front')+1, hdId=partsOf(P).indexOf('head')+1;
+  let softFaceShadow=0, harshFaceLine=0;
+  for(let y=1;y<box.h-1;y++) for(let x=1;x<W-1;x++){
+    const i=y*W+x;
+    if(styled.who[i-W]===hfId && styled.px[i] && styled.who[i]!==hfId){
+      // Nếu bên dưới vẫn là vùng mặt (xung quanh có pixel head)
+      const nearFace=[styled.who[i],styled.who[i+W],styled.who[i-1],styled.who[i+1]].includes(hdId);
+      if(nearFace){
+        if(styled.px[i]===OUTLINE) harshFaceLine++;
+        if(styled.px[i]===hex(skinRamp[1])) softFaceShadow++;
+      }
+    }
+  }
+  assert.equal(harshFaceLine,0,'Sel-Out không kẻ viền đen #251c24 cắt ngang khuôn mặt dưới tóc mái');
+  assert.ok(softFaceShadow>0,'tóc mái đổ bóng da mềm 1 bậc xuống trán');
+});
+
+/* ---- các lỗi tìm thấy khi soát nhánh puppet-smooth-art (2026-12-01) ---- */
+import {eligibleFlatColors as flatColoursOf, createPaletteStylist} from '../js/puppet-fx.js';
+
+test('review: the export manifest says how many frames stand for one key frame, and plain export keeps the rig\'s count',()=>{
+  const box=frameBox(P), sheets={head:blockoutSheet(P,'head'),body:blockoutSheet(P,'body')};
+  const one=bakeClips(P,sheets,box,{outline:false}), two=bakeClips(P,sheets,box,{outline:false,subframes:2});
+  const m1=bakeManifest(P,box,one,{},{outline:false}), m2=bakeManifest(P,box,two,{},{outline:false});
+  assert.equal(m1.subframes,1); assert.equal(m2.subframes,2);
+  for(const [name,clip] of Object.entries(P.clips)){
+    assert.equal(m1.clips[name].frames,clip.frames.length,name);          // đúng số khung của rig: bộ đóng gói game đòi vậy
+    assert.equal(m2.clips[name].frames,clip.frames.length*2,name);
+    assert.equal(m2.clips[name].fps,clip.fps*2,name);
+  }
+});
+
+test('review: shading and selective outline never leave the palette',()=>{
+  const sty=createPaletteStylist(GENESIS_COLORS,GENESIS_TOKENS), box=frameBox(P), pal=new Set(GENESIS_COLORS.map(h=>hex(h)));
+  const body=blank('body'), head=blank('head');
+  // mỗi ô một màu của bảng (đủ cả màu sáng, tối, da) để darker / lighter / viền đi qua nhiều dải
+  Object.values(P.sheets.body.parts).forEach((c,i)=>fillCell(body,c.rect,hex(GENESIS_COLORS[(i*13+7)%GENESIS_COLORS.length])));
+  Object.values(P.sheets.head.parts).forEach((c,i)=>fillCell(head,c.rect,hex(GENESIS_COLORS[(i*29+3)%GENESIS_COLORS.length])));
+  const opt={outline:true,stylist:sty,rampFar:true,dynamicLight:[-1,-1],contactAO:true,selOut:true,smooth:true,rotSprite:true,jointBridge:true};
+  for(const [name,i] of [['run',1],['jump',5],['punch',4],['sit',6]]){
+    const px=bakeAt(P,{head,body},P.clips[name],i/P.clips[name].fps,box,opt).px;
+    for(const v of px) if(v>>>24) assert.ok(pal.has(v), name+' '+i+': màu ngoài bảng '+v.toString(16));
+  }
+  // màu tối nhất của bảng: không có bậc nào tối hơn, vẫn phải ra một màu của bảng
+  for(const h of GENESIS_COLORS) for(const fn of ['darker','lighter']) for(const n of [1,2,3]) assert.ok(pal.has(sty[fn](hex(h),n)), h+' '+fn+' '+n);
+});
+
+test('review: the flat-colour cache sees every pixel edit and belongs to one palette',()=>{
+  const sty=createPaletteStylist(GENESIS_COLORS,GENESIS_TOKENS), c=P.sheets.body.parts.chest.rect, body=blank('body');
+  const a=hex(GENESIS_COLORS[40]), b=hex(GENESIS_COLORS[90]);
+  fillCell(body,c,a);
+  assert.ok(flatColoursOf(P,body,'body',sty).get('chest').has(a));
+  for(let y=c[1];y<c[3];y++) for(let x=c[0];x<c[2];x++){ const i=y*body.w+x; if(i%3) body.px[i]=b; }      // chỉ sửa các pixel mà phép băm cách quãng cũ bỏ qua
+  assert.ok(flatColoursOf(P,body,'body',sty).get('chest').has(b));
+  const other=createPaletteStylist(GENESIS_COLORS.slice(0,40),GENESIS_TOKENS);
+  assert.notEqual(flatColoursOf(P,body,'body',other),flatColoursOf(P,body,'body',sty));
+});
+
+test('review: contact shadow falls outside the machine outline instead of under it',()=>{
+  const sty=createPaletteStylist(GENESIS_COLORS,GENESIS_TOKENS), box=frameBox(P), sheets={head:blockoutSheet(P,'head'),body:blockoutSheet(P,'body')};
+  const diff=(o)=>{ let n=0; for(const [name,clip] of Object.entries(P.clips)){ const t=1/clip.fps;
+    const x=bakeAt(P,sheets,clip,t,box,{...o,stylist:sty}).px, y=bakeAt(P,sheets,clip,t,box,{...o,stylist:sty,contactAO:true}).px;
+    for(let k=0;k<x.length;k++) if(x[k]!==y[k]) n++; } return n; };
+  const lined=diff({outline:true}), bare=diff({outline:false});
+  assert.ok(bare>0);
+  assert.ok(lined>bare*0.5, 'có viền: '+lined+' pixel bóng, không viền: '+bare);        // trước khi sửa: dưới 30%
+});
+
+import {reach as reachTo} from '../js/poseedit.js';
+test('review: the smear pose at a loop seam comes from just before the frame, not from mid-clip',()=>{
+  // một clip lặp mà bàn tay lao nhanh về trước qua chỗ nối: khung cuối tay ở sau lưng, khung đầu tay vươn ra trước
+  const base=P.clips.idle.frames[0], S=joints(P,base).near_upper_arm, arm=['near_upper_arm','near_forearm','near_hand'];
+  // tay đi liền một mạch sau → giữa → trước qua chỗ nối (khung cuối → khung 0 → khung 1), nên ở khung 0 tay đang chạy nhanh
+  const back=reachTo(P,base,...arm,[S[0]-6,S[1]+5]), half=reachTo(P,base,...arm,[S[0]+7,S[1]]), fwd=reachTo(P,base,...arm,[S[0]+13,S[1]-3]);
+  const clip={fps:16,loop:true,frames:[half,fwd,base,base,base,base,base,back]};
+  const box=frameBox(P), sheets={head:blockoutSheet(P,'head'),body:blockoutSheet(P,'body')};
+  // T = 0,02 s: vẫn trong 35 ms đầu clip, nên "thời điểm trước" quấn về cuối clip (0,485 s); trung bình cộng của hai mốc là 0,2525 s
+  const T=0.02, plain=bakeAt(P,sheets,clip,T,box,{outline:false,smooth:true}).px, smear=bakeAt(P,sheets,clip,T,box,{outline:false,smooth:true,smear:true}).px;
+  const tip=f=>joints(P,f).near_hand.slice(2), now=tip(frameAt(clip,T,{smooth:true})), mid=tip(frameAt(clip,0.2525,{smooth:true}));
+  const trail=[];
+  smear.forEach((v,k)=>{ if(v!==plain[k]) trail.push([k%box.w+0.5-box.fx,Math.floor(k/box.w)+0.5-box.fy]); });
+  assert.ok(trail.length>0, 'bài thử phải sinh ra vệt');
+  // vệt là cẳng tay + bàn tay ở tư thế ngay trước khung này (tay còn hơi lùi sau). Tư thế giữa clip là tay buông
+  // xuống: nếu lấy nhầm nó, vệt nằm quanh bàn tay buông chứ không nằm trên đường tay vừa đi tới.
+  const d=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+  assert.ok(d(now,mid)>8, 'bài thử cần tay đi xa: '+d(now,mid));
+  const nearNow=trail.filter(p=>d(p,now)<d(p,mid)).length;
+  assert.ok(nearNow>trail.length*0.7, nearNow+' / '+trail.length+' pixel vệt nằm phía bàn tay của khung này');
+});

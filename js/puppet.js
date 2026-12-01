@@ -5,6 +5,10 @@
    Thuần tính toán — không DOM — để kiểm thử được bằng Node. */
 import { rgba, hexToInt, intToHex, buildRamp } from './color.js';
 import { groupColors } from './palgroups.js';
+import { upscaledCell, sampleRotSprite, paintedJointRadius, fillJointBridge,
+  frameAtSmooth, computeHairSway, sampleHairCoord,
+  createPaletteStylist, eligibleFlatColors, shadePoseGroup, applyContactAO, computeSelOutPixel } from './puppet-fx.js';
+export { createPaletteStylist };
 
 const RAD=Math.PI/180;
 export const OUTLINE_HEX='#251c24';
@@ -20,8 +24,9 @@ export const PART_VI={
 export const SHEET_VI={head:'Đầu', body:'Thân'};
 
 /* ---------------- tư thế ---------------- */
-/* mọi kênh của clip ở thời điểm t (giây), nội suy tuyến tính giữa hai khung khoá, clip lặp thì nối vòng */
-export function frameAt(clip,t){
+/* mọi kênh của clip ở thời điểm t (giây), nội suy tuyến tính (hoặc Monotone Hermite khi opt.smooth=true) */
+export function frameAt(clip,t,opt={}){
+  if(opt?.smooth) return frameAtSmooth(clip,t);
   const fr=clip.frames, n=fr.length, f=t*clip.fps, i=Math.floor(f), u=f-i;
   const a=fr[Math.min(i,n-1)], b=fr[clip.loop ? (i+1)%n : Math.min(i+1,n-1)];
   const mix=(x,y)=>Array.isArray(x) ? x.map((p,k)=>p+(y[k]-p)*u) : x+(y-x)*u;
@@ -71,10 +76,10 @@ function thighAngle(pose,which){
   return which==='near' ? near : which==='far' ? far : Math.max(near,far);
 }
 /* {vạt: [[bản lề], [khớp], [khớp], [gấu]]} ở thời điểm t của clip */
-export function flapPoints(P,clip,t){
+export function flapPoints(P,clip,t,opt={}){
   const F=P.flaps; if(!F) return {};
   const dur=clip.frames.length/clip.fps;
-  const at=dt=>joints(P,frameAt(clip, clip.loop ? (((t-dt)%dur)+dur)%dur : Math.max(0,t-dt)));
+  const at=dt=>joints(P,frameAt(clip, clip.loop ? (((t-dt)%dur)+dur)%dur : Math.max(0,t-dt), opt));
   const past=[1,2,3].map(i=>at(F.lag*i)), hip=at(0).pelvis;
   const out={};
   for(const [name,{follows,hinge}] of Object.entries(F.parts)){
@@ -173,7 +178,7 @@ function source(P,p,cell=p.part){
    fx/fy của khổ khung là số nguyên nên làm trên toạ độ quanh điểm chân là đủ. */
 const snap=(v,j)=>Math.round(v-j)+j;   // ≤ ½ px: frameBox không cần biết, test "ô tô kín không chạm mép" canh chuyện đó
 /* tư thế đủ cả vạt áo ở thời điểm t của clip */
-export const poseAt=(P,clip,t)=>({f:frameAt(clip,t), flaps:flapPoints(P,clip,t)});
+export const poseAt=(P,clip,t,opt={})=>({f:frameAt(clip,t,opt), flaps:flapPoints(P,clip,t,opt)});
 
 /* ---------------- khổ khung xuất ---------------- */
 /* Một khổ cho mọi clip, tính từ khung xương và ô của từng miếng (không phụ thuộc nét vẽ): đổi tranh
@@ -212,11 +217,22 @@ export function bake(P,sheets,f,box,opt={}){
   const W=box.w, H=box.h, out=new Uint32Array(W*H), who=new Uint8Array(W*H), names=partsOf(P);
   const gpx=new Uint32Array(W*H), gwho=new Uint8Array(W*H), gsrc=new Uint8Array(W*H), empty=cellEmptiness(P,sheets);
   const marks=new Map(), markOf=(sh,kind)=>{ if(!marks.has(sh)) marks.set(sh,drawnMarks(P,sh,kind)); return marks.get(sh); };
-  const list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]);
-  const tone=opt.fold||clothDarker;               // opt.fold: màu → màu đậm hơn một bậc (trang vẽ đưa vào để bám bảng màu)
+  const boneMap=new Map(P.bones.map(b=>[b.name,b]));
+  const pose=joints(P,f), list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]);
+  const needStylist=!!(opt.stylist || opt.rampFar || opt.dynamicLight || opt.contactAO || opt.selOut);
+  const stylist=needStylist ? (opt.stylist || createPaletteStylist(opt.palette||[],opt.tokens||{},OUTLINE_HEX)) : null;
+  const lightVec=Array.isArray(opt.dynamicLight) ? opt.dynamicLight : (opt.lightVec || [-1,-1]);
+  const tone=opt.fold || (stylist ? v=>stylist.darker(v,1) : clothDarker);
+  const farShade=opt.farTone || (opt.rampFar && stylist ? v=>stylist.darker(v,1) : v=>darken(v,FAR_SHADE));
+  const flatMaps=new Map();
+  const getFlat=(sh,kind)=>{
+    if(!flatMaps.has(sh)) flatMaps.set(sh,eligibleFlatColors(P,sh,kind,stylist));
+    return flatMaps.get(sh);
+  };
   for(let g=0, k=0; g<P.draw_order.length; g++){
     gpx.fill(0); gwho.fill(0); gsrc.fill(0);
     let any=false, tuck=null;                      // tuck: mép trên của phần vạt thò ra từ dưới thân (toạ độ khung)
+    const chain=new Map(), allowById=opt.dynamicLight ? new Map() : null;
     for(; k<list.length && list[k].g===g; k++){
       const p=list[k], farCell=p.far && !p.rows ? farCellOf(P,p.part) : null;
       let sh=sheets[p.kind], cell=p.part, dark=p.far;
@@ -226,27 +242,68 @@ export function bake(P,sheets,f,box,opt={}){
       if((opt.only && opt.only!==cell && opt.only!==farCell) || hide.has(cell) || (farCell && hide.has(farCell))) continue;
       if(!sh) continue;
       const c=source(P,p,cell), [x0,y0,x1,y1]=c.rect, [jx,jy]=c.joint, rows=c.rows;
-      const co=Math.cos(p.turn*RAD), si=Math.sin(p.turn*RAD), X=box.fx+snap(p.x,jx), Y=box.fy+snap(p.y,jy);
-      const r=Math.hypot(Math.max(jx-x0,x1-jx),Math.max(jy-y0,y1-jy))+1+(p.sway ? 2*Math.max(...p.sway.xs.map(Math.abs)) : 0);
+      const bMeta=p.bone ? boneMap.get(p.bone) : null, par=bMeta?.parent ? chain.get(bMeta.parent) : null;
+      // Snapping phân cấp: xương con trong cùng chi ưu tiên làm tròn cùng hướng với xương cha để khớp không xé lệch 1 px
+      const snapX=par && opt.jointBridge ? Math.round(p.x+par.dsx*0.35-jx)+jx : snap(p.x,jx);
+      const snapY=par && opt.jointBridge ? Math.round(p.y+par.dsy*0.35-jy)+jy : snap(p.y,jy);
+      const co=Math.cos(p.turn*RAD), si=Math.sin(p.turn*RAD), X=box.fx+snapX, Y=box.fy+snapY;
+      const turnDeg=((p.turn%360)+540)%360-180;
+      const useRot=!!opt.rotSprite && !p.sway && Math.abs(turnDeg)>0.05;
+      const up=useRot ? upscaledCell(sh,c.rect) : null;
+      const hasHair=!!(opt.hair && p.kind==='head' && p.part!=='head');
+      const r=Math.hypot(Math.max(jx-x0,x1-jx),Math.max(jy-y0,y1-jy))+1+(p.sway ? 2*Math.max(...p.sway.xs.map(Math.abs)) : 0)+(hasHair ? 4 : 0);
       const id=names.indexOf(cell)+1, mk=markOf(sh,p.kind);
+      if(allowById && !allowById.has(id)) allowById.set(id,getFlat(sh,p.kind).get(cell)||new Set());
       if(p.sway && p.sway.i===0 && Number.isFinite(p.rows[0])) tuck=Y+(p.rows[0]-jy)*p.sway.vy/p.sway.seg;
       for(let oy=Math.max(0,Math.floor(Y-r)); oy<Math.min(H,Math.ceil(Y+r)); oy++)
         for(let ox=Math.max(0,Math.floor(X-r)); ox<Math.min(W,Math.ceil(X+r)); ox++){
           const dx=ox+0.5-X, dy=oy+0.5-Y;
-          let sx, sy;
+          let sx, sy, v;
           if(p.sway){                                                          // vạt áo: dời ngược theo đường cong về ô trên sheet
             const t=dy/p.sway.vy;
             sx=Math.floor(jx+dx-swayX(p.sway.xs,p.sway.i+t)); sy=Math.floor(jy+t*p.sway.seg);
-          }else{ sx=Math.floor(jx+dx*co+dy*si); sy=Math.floor(jy-dx*si+dy*co); }   // quay ngược về ô trên sheet
-          if(sx<x0||sy<y0||sx>=x1||sy>=y1 || (rows && (sy+0.5<rows[0]||sy+0.5>rows[1]))) continue;
-          const v=sh.px[sy*sh.w+sx], o=oy*W+ox, m=mk[sy*sh.w+sx];
+            if(sx<x0||sy<y0||sx>=x1||sy>=y1 || (rows && (sy+0.5<rows[0]||sy+0.5>rows[1]))) continue;
+            v=sh.px[sy*sh.w+sx];
+          }else if(useRot){
+            let ux=jx+dx*co+dy*si, uy=jy-dx*si+dy*co;
+            if(hasHair) [ux,uy]=sampleHairCoord(p.part,ux,uy,jx,jy,c.rect,opt.hair);
+            if(ux<x0||uy<y0||ux>=x1||uy>=y1) continue;
+            sx=Math.min(x1-1,Math.max(x0,Math.floor(ux))); sy=Math.min(y1-1,Math.max(y0,Math.floor(uy)));
+            if(rows && (sy+0.5<rows[0]||sy+0.5>rows[1])) continue;
+            v=sampleRotSprite(up,ux,uy);
+          }else{
+            let ux=jx+dx*co+dy*si, uy=jy-dx*si+dy*co;                          // quay ngược về ô trên sheet
+            if(hasHair) [ux,uy]=sampleHairCoord(p.part,ux,uy,jx,jy,c.rect,opt.hair);
+            sx=Math.floor(ux); sy=Math.floor(uy);
+            if(sx<x0||sy<y0||sx>=x1||sy>=y1 || (rows && (sy+0.5<rows[0]||sy+0.5>rows[1]))) continue;
+            v=sh.px[sy*sh.w+sx];
+          }
+          const o=oy*W+ox, m=mk[sy*sh.w+sx];
           if(!solid(v)){ if(!gpx[o]) gsrc[o]|=m&NOTCH; continue; }
           const c0=p.sway && p.sway.folds.has(sy) ? tone(v) : v;               // nếp gấp của vạt: đậm thêm một tông
-          gpx[o]=dark ? darken(c0,FAR_SHADE) : c0; gwho[o]=id; gsrc[o]=m; any=true;
+          gpx[o]=dark ? farShade(c0) : c0; gwho[o]=id; gsrc[o]=m; any=true;
         }
+      if(p.bone && !p.sway){
+        if(par && opt.jointBridge){
+          const parMeta=boneMap.get(bMeta.parent), pa=(P.part_angle[nearOf(P,par.cell)]??90)*RAD;
+          const ptx=par.c.joint[0]+Math.cos(pa)*parMeta.length, pty=par.c.joint[1]+Math.sin(pa)*parMeta.length;
+          const rPar=paintedJointRadius(par.sh,par.c.rect,ptx,pty,P.part_angle[nearOf(P,par.cell)]??90,-1);
+          const rCur=paintedJointRadius(sh,c.rect,jx,jy,P.part_angle[nearOf(P,cell)]??90,1);
+          const rFillet=Math.min(rPar.r,rCur.r)*0.9;
+          const col=rCur.color || rPar.color;
+          const kx=(X+par.tipX)*0.5, ky=(Y+par.tipY)*0.5;
+          if(fillJointBridge(gpx,gwho,W,H,kx,ky,rFillet,dark ? farShade(col) : col,id)) any=true;
+        }
+        const [bjx,bjy,btx,bty]=pose[p.bone];
+        chain.set(p.bone,{sh,cell,c,X,Y,dsx:snapX-p.x,dsy:snapY-p.y,tipX:X+(btx-bjx),tipY:Y+(bty-bjy)});
+      }
     }
     if(!any) continue;
     cleanTurn(gpx,gwho,gsrc,W,H);
+    if(opt.dynamicLight && stylist){
+      const isGroupFar=P.draw_order[g].every(e=>e.far);
+      shadePoseGroup(gpx,gwho,gsrc,W,H,lightVec,stylist,allowById,isGroupFar);
+    }
     const wj=P.draw_order[g].some(e=>e.part==='chest') && joints(P,f).chest;
     // vai gần: nhóm tay gần vẽ đè lên ngực · vai xa: nhóm ngực vẽ đè lên tay xa
     const sj=(P.draw_order[g].some(e=>e.bone==='near_upper_arm') && joints(P,f).near_upper_arm) || (wj && joints(P,f).far_upper_arm);
@@ -256,6 +313,18 @@ export function bake(P,sheets,f,box,opt={}){
     const al=ua && Math.hypot(sj[2]-sj[0],sj[3]-sj[1]), ax=ua && (sj[2]-sj[0])/al, ay=ua && (sj[3]-sj[1])/al;
     const wx=wj && box.fx+wj[0], wy=wj && box.fy+wj[1], wl=wj && Math.hypot(wj[2]-wj[0],wj[3]-wj[1]);
     const ux=wj && (wj[2]-wj[0])/wl, uy=wj && (wj[3]-wj[1])/wl;           // hướng eo → cổ
+    // Vệt chém / đấm tốc độ cao (pixel dither 50%): lót ngay dưới nhóm cánh tay tiền cảnh trước khi đóng dấu nhóm
+    if(opt.smearPose && P.draw_order[g].some(e=>e.bone==='near_upper_arm') && !opt.only){
+      const keep=new Set(['forearm','hand']);
+      const hideRest=names.filter(nm=>!keep.has(nm));
+      const trail=bake(P,sheets,opt.smearPose,box,{...opt,smearPose:null,smear:false,outline:false,dynamicLight:null,contactAO:false,hide:[...(opt.hide||[]),...hideRest]}).px;
+      const trailTone=opt.smearTone || (stylist ? v=>stylist.lighter(v,1) : v=>v);
+      for(let y=1;y<H-1;y++) for(let x=1;x<W-1;x++){
+        const i=y*W+x;
+        if(trail[i] && !gpx[i] && ((x+y)&1)===0) out[i]=trailTone(trail[i]);
+      }
+    }
+    const lined=opt.contactAO && stylist && opt.outline!==false ? new Uint8Array(W*H) : null;   // pixel nhóm này kẻ viền
     if(opt.outline!==false) for(let y=0;y<H;y++) for(let x=0;x<W;x++){   // viền cả nhóm nằm dưới mọi màu của nhóm
       const i=y*W+x;
       if(gpx[i]) continue;
@@ -270,13 +339,35 @@ export function bake(P,sheets,f,box,opt={}){
         const u=(x+0.5-wx)*ux+(y+0.5-wy)*uy;
         if(u<=WAIST_ABOVE) continue;
       }
-      if((x>0&&gpx[i-1])||(x<W-1&&gpx[i+1])||(y>0&&gpx[i-W])||(y<H-1&&gpx[i+W])){ out[i]=OUTLINE; who[i]=0; }
+      if((x>0&&gpx[i-1])||(x<W-1&&gpx[i+1])||(y>0&&gpx[i-W])||(y<H-1&&gpx[i+W])){
+        out[i]=opt.selOut && stylist ? computeSelOutPixel(x,y,W,H,gpx,gwho,out,who,names,lightVec,stylist) : OUTLINE;
+        who[i]=0; if(lined) lined[i]=1;
+      }
     }
+    // bóng tiếp xúc sau khi kẻ viền: rơi xuống pixel ngay ngoài viền thay vì bị viền vẽ đè
+    if(opt.contactAO && stylist) applyContactAO(out,who,gpx,gwho,W,H,lightVec,stylist,lined);
     for(let i=0;i<W*H;i++) if(gpx[i]){ out[i]=gpx[i]; who[i]=gwho[i]; }
   }
   return {px:out, who};
 }
-export const bakeAt=(P,sheets,clip,t,box,opt={})=>bake(P,sheets,frameAt(clip,t),box,{...opt,flaps:flapPoints(P,clip,t)});
+export function bakeAt(P,sheets,clip,t,box,opt={}){
+  const f=frameAt(clip,t,opt), flaps=flapPoints(P,clip,t,opt);
+  const hair=opt.hairPhysics ? computeHairSway(P,joints,(c,tt)=>frameAt(c,tt,opt),clip,t) : null;
+  let smearPose=null;
+  if(opt.smear){
+    const dur=clip.frames.length/clip.fps;
+    const tPrev=clip.loop ? (((t-0.035)%dur)+dur)%dur : Math.max(0,t-0.035);
+    if(Math.abs(tPrev-t)>1e-4){
+      const fPrev=frameAt(clip,tPrev,opt), j0=joints(P,f).near_hand, j1=joints(P,fPrev).near_hand;
+      if(j0 && j1 && j0[2]>=6 && (j0[2]-j1[2])>=2.0 && Math.hypot(j0[2]-j1[2],j0[3]-j1[3])>=4.4) {
+        // giữa t và tPrev trên vòng thời gian của clip: ở chỗ nối vòng tPrev nằm cuối clip, lấy trung bình cộng thì ra giữa clip
+        const tMid=clip.loop ? (((t-0.0175)%dur)+dur)%dur : Math.max(0,t-0.0175);
+        smearPose=frameAt(clip,tMid,opt);
+      }
+    }
+  }
+  return bake(P,sheets,f,box,{...opt,flaps,hair,smearPose});
+}
 /* Dấu của từng pixel trên sheet, xét trong ô của nó: TIP = pixel có ≤ 1 hàng xóm (mũi nhọn vẽ cố ý),
    DOT = chấm màu lẻ (bốn hàng xóm cùng một màu khác nó), NOTCH = khe 1 px (pixel trống có ≥ 3 hàng xóm). */
 const TIP=1, DOT=2, NOTCH=4;
@@ -583,18 +674,25 @@ export const sheetFileName=(clip,box,n)=>clip+'_'+box.w+'x'+box.h+'_'+n+'f.png';
 /* mọi clip, mỗi clip một hàng khung khoá: [{clip, n, fps, loop, w, h, px}] */
 /* opt.outline=false: không thêm viền máy (người vẽ tự vẽ viền vào miếng) */
 export function bakeClips(P,sheets,box=frameBox(P),opt={}){
+  const sub=Math.max(1,Math.round(opt.subframes||1));
+  const passOpts={...opt};
+  if(sub>1 && passOpts.smooth===undefined) passOpts.smooth=true;
   return Object.entries(P.clips).map(([name,clip])=>{
-    const n=clip.frames.length, W=box.w*n, px=new Uint32Array(W*box.h);
+    const n=clip.frames.length*sub, fps=clip.fps*sub, W=box.w*n, px=new Uint32Array(W*box.h);
     for(let i=0;i<n;i++){
-      const f=bakeAt(P,sheets,clip,i/clip.fps,box,{outline:opt.outline,fold:opt.fold}).px;
+      const f=bakeAt(P,sheets,clip,i/fps,box,passOpts).px;
       for(let y=0;y<box.h;y++) px.set(f.subarray(y*box.w,(y+1)*box.w), y*W+i*box.w);
     }
-    return {clip:name, n, fps:clip.fps, loop:!!clip.loop, w:W, h:box.h, px, file:sheetFileName(name,box,n)};
+    return {clip:name, n, fps, sub, loop:!!clip.loop, w:W, h:box.h, px, file:sheetFileName(name,box,n)};
   });
 }
 export function bakeManifest(P,box,baked,names={},opt={}){
   return {format:'genesis.puppet.bake.v1', source:P.format, head:names.head||null, body:names.body||null,
-    frame:{w:box.w,h:box.h}, feet:{x:box.fx,y:box.fy}, height:P.height, outline:opt.outline===false ? null : OUTLINE_HEX,
+    frame:{w:box.w,h:box.h}, feet:{x:box.fx,y:box.fy}, height:P.height,
+    outline:opt.outline===false ? null : (opt.selOut ? 'selective' : OUTLINE_HEX),
+    // subframes: mỗi khung khoá của rig ứng với bấy nhiêu khung trong file. Mốc của game (takeoff, peak…) đánh theo khung
+    // khoá: bên đọc nhân chỉ số mốc với số này. 1 = đúng số khung của rig (bộ đóng gói game hiện chỉ nhận trường hợp này).
+    subframes:baked[0]?.sub||1,
     note:'feet: điểm chân trong khung (pixel, gốc trên-trái, y là mặt đất). Mỗi file một clip, một hàng khung.',
     clips:Object.fromEntries(baked.map(b=>[b.clip,{file:b.file,frames:b.n,fps:b.fps,loop:b.loop}]))};
 }
