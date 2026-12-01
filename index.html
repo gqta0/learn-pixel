@@ -538,9 +538,16 @@
             <button class="btn tiny on" id="rigFill" aria-pressed="true" title="Ô chưa vẽ thì tạm hiện khối mẫu, để vẫn thấy cả người">▦ Ô trống: khối mẫu</button>
             <button class="btn tiny" id="rigOnly" aria-pressed="false" title="Chỉ hiện miếng đang chọn (cả phía gần lẫn xa) — kéo thanh Tư thế để xem nó qua mọi góc xoay">◧ Chỉ miếng này</button>
             <button class="btn tiny on" id="rigPipBtn" aria-pressed="true" title="Rối nhỏ nổi ở góc canvas, chạy ngay khi vẽ">▣ Rối trên canvas</button>
-            <button class="btn tiny" id="rigOutline" aria-pressed="false" title="Viền 1 px máy tự thêm quanh từng nhóm miếng sau khi ghép — cả rối xem lẫn file xuất. Để tắt nếu anh tự vẽ viền vào miếng">▢ Viền tự động</button>
+            <button class="btn tiny on" id="rigOutline" aria-pressed="true" title="Viền 1 px máy tự thêm quanh từng nhóm miếng sau khi ghép — cả rối xem lẫn file xuất. Để tắt nếu anh tự vẽ viền vào miếng">▢ Viền tự động</button>
           </div>
-          <p class="kbd" style="margin:5px 0 0">Ẩn miếng và tắt viền chỉ để soi lúc vẽ — file xuất luôn đủ miếng, có viền.</p>
+          <div class="mini" style="margin:8px 0 4px">Thuật toán nâng cấp (bấm bật/tắt để thử nghiệm)</div>
+          <div class="row rig-wrap">
+            <button class="btn tiny on" id="rigRotSprite" type="button" aria-pressed="true" title="1. Xoay kiểu RotSprite (Scale2x ×8 bảo toàn bảng màu) + khâu khớp phân cấp &amp; cầu bù khớp tròn ở khuỷu/gối">✦ RotSprite &amp; khâu khớp</button>
+            <button class="btn tiny on" id="rigSmooth" type="button" aria-pressed="true" title="2. Nội suy đường cong Monotone Hermite, chạy khung trung gian mượt, vật lý quán tính tóc/phụ kiện &amp; vệt đòn đánh">〰 Mượt &amp; tóc bay</button>
+            <button class="btn tiny on" id="rigShader" type="button" aria-pressed="true" title="3. Đổ bóng động theo hướng sáng thế giới sau khi xoay, bóng tiếp xúc 1 px (AO), chi xa lùi dải màu &amp; viền chọn lọc (Sel-Out)">◐ Bóng động &amp; Sel-Out</button>
+            <button class="btn tiny" id="rigCompare" type="button" title="Nhấn giữ để tạm thời xem thuật toán gốc ban đầu, thả ra để về bản nâng cấp">⇄ Giữ so bản gốc</button>
+          </div>
+          <p class="kbd" style="margin:5px 0 0">Ẩn miếng chỉ áp dụng khi xem. Viền tự động và ba nhóm thuật toán áp dụng cả khi xuất.</p>
         </div>
 
         <div class="block">
@@ -579,7 +586,9 @@
         <div class="block">
           <p class="eyebrow">4 · Xuất cho game</p>
           <p class="kbd" style="margin:0 0 7px">Mọi động tác, mỗi động tác một sheet một hàng (<code id="rigExample">run_…_8f.png</code>…) và <code>puppet_bake.json</code> (khổ khung, điểm chân, fps), gói trong một ZIP.</p>
-          <label class="tv-check" title="Thêm một khung nội suy giữa mỗi cặp khung khoá, fps gấp đôi: động tác dài như cũ mà mượt hơn. File sheet dài gấp đôi."><input type="checkbox" id="rigInbetween"> Khung trung gian ×2 (mượt hơn)</label>
+          <div class="row rig-wrap" style="margin-bottom:7px">
+            <button class="btn tiny" id="rigSubframes" type="button" aria-pressed="false" title="Nhân đôi số khung khi xuất PNG + puppet_bake.json (fps nhân đôi, tốc độ chạy giữ nguyên; puppet_bake.json ghi subframes: 2). Bộ đóng gói của game hiện đòi đúng số khung của rig cho clip có mốc — chỉ bật khi bên game đã đọc subframes">×2 Khung trung gian mượt</button>
+          </div>
           <button class="btn tiny wide primary" id="rigExport">⬇ Xuất mọi động tác (ZIP)</button>
           <p class="kbd" id="rigNote" style="margin:6px 0 0"></p>
         </div>

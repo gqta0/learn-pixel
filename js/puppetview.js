@@ -17,19 +17,21 @@ import { characterJson, parseCharacter } from './charfile.js';
 import { decodeProject, sanitizeFilename } from './manifest.js';
 import { makeZip } from './zip.js';
 import { rgbaPngBytes, offerDownload } from './savefile.js';
-import { frameAtSmooth, joints, flapPoints, frameBox, bake, isFarCell, farCellOf, copyNearToFar, blockoutSheet, cellAt, attachPoints, skullCentre, SLOT_ZONES, partsOf,
+import { frameAt, joints, flapPoints, frameBox, bake, bakeAt, createPaletteStylist, isFarCell, farCellOf, copyNearToFar, blockoutSheet, cellAt, attachPoints, skullCentre, SLOT_ZONES, partsOf,
   LIGHTS, baseColour, shadeRamp, shadeCell, lintSheet, bakeClips, bakeManifest, sheetFileName, PART_VI, SHEET_VI, oldLayout, upgradeLayer } from './puppet.js';
 import { handles, handleAt, dragHandle, ankles, diffFrame, applyPoses, stalePoses, joinsIdle, posesJson, parsePoses,
   GROUPS, groupOfBone, inGroup, boneNear, fitView, zoomAt, toFigure } from './poseedit.js';
 
 let P=null, box=null, block=null;                 // dữ liệu rối, khổ khung, sheet khối mẫu
 const rig={clip:'run', t:0, playing:true, part:null, ghost:false, fill:true, only:false, pip:true, pipZoom:0,
-  lock:true, light:'↖', shadeSee:false, autoOutline:false, hidden:[]};   // hidden: chỉ cho phần xem · autoOutline: viền máy, cả xem lẫn xuất
+  lock:true, light:'↖', shadeSee:false, autoOutline:true, hidden:[],
+  rotSprite:true, smoothMotion:true, shaderArt:true, subframes:false};   // subframes tắt sẵn: bộ đóng gói của game đòi đúng số khung của rig   // hidden: chỉ cho phần xem · autoOutline + 3 nâng cấp: cả xem lẫn xuất
 const guideOn={shapes:true, cells:true, joints:true, anchors:true};
 const GUIDE_NAMES={shapes:'Khối mờ (dáng mẫu)', cells:'Khung ô + tên miếng', joints:'Khớp: đỏ = điểm xoay, xanh = chỗ gắn miếng sau', anchors:'Mốc đầu + vùng tóc/phụ kiện'};
 try{ Object.assign(rig, JSON.parse(localStorage.getItem('lo-pixel-rig')||'{}'), {playing:true, shadeSee:false, t:0}); }catch(_){}
 if(!Array.isArray(rig.hidden)) rig.hidden=[];
-const remember=()=>{ try{ const {clip,ghost,fill,pip,pipZoom,lock,light,autoOutline,hidden}=rig; localStorage.setItem('lo-pixel-rig',JSON.stringify({clip,ghost,fill,pip,pipZoom,lock,light,autoOutline,hidden})); }catch(_){} };
+const remember=()=>{ try{ const {clip,ghost,fill,pip,pipZoom,lock,light,autoOutline,hidden,rotSprite,smoothMotion,shaderArt,subframes}=rig;
+  localStorage.setItem('lo-pixel-rig',JSON.stringify({clip,ghost,fill,pip,pipZoom,lock,light,autoOutline,hidden,rotSprite,smoothMotion,shaderArt,subframes})); }catch(_){} };
 
 /* ---------------- sheet đang vẽ ---------------- */
 const isSheet=()=>P && (doc.puppet==='head'||doc.puppet==='body') &&
@@ -92,25 +94,50 @@ function fillSources(){
 /* ---------------- rối xem trước ---------------- */
 /* nếp gấp của vạt áo: màu đậm hơn một bậc — bậc kề trong nhóm màu của bảng nếu có, không thì màu gần nhất trong bảng
    với bậc tối của dải Vải sinh từ chính màu đó; để hình xuất không lọt màu ngoài bảng */
-let foldKey=null, foldCache=new Map();
+let foldKey=null, foldCache=new Map(), styKey=null, cachedSty=null, comparingRaw=false;
 function foldTone(v){
   const key=palette.join();
   if(key!==foldKey){ foldKey=key; foldCache=new Map(); }
   if(!foldCache.has(v)) foldCache.set(v,shadeRamp(v,palette,shadingTokens(),'Vải').shadow);
   return foldCache.get(v);
 }
+function activeStylist(){
+  const key=palette.join();
+  if(key!==styKey || !cachedSty){ styKey=key; cachedSty=createPaletteStylist(palette,shadingTokens()); }
+  return cachedSty;
+}
+function bakeOpts(extra={}){
+  const useRot=!comparingRaw && rig.rotSprite;
+  const useSmooth=!comparingRaw && rig.smoothMotion;
+  const useArt=!comparingRaw && rig.shaderArt;
+  const lvec=LIGHTS[rig.light]||[-1,-1];
+  return {
+    rotSprite:useRot,
+    jointBridge:useRot,
+    smooth:useSmooth,
+    hairPhysics:useSmooth,
+    smear:useSmooth,
+    stylist:useArt ? activeStylist() : null,
+    rampFar:useArt,
+    dynamicLight:useArt ? lvec : null,
+    contactAO:useArt,
+    selOut:useArt,
+    lightVec:lvec,
+    fold:foldTone,
+    ...extra
+  };
+}
 const clipObj=()=>P.clips[rig.clip]||P.clips.run;
 const nKeys=()=>clipObj().frames.length;
 const keyIndex=()=>Math.min(nKeys()-1,Math.floor(rig.t*clipObj().fps+1e-6));
 let ghostCache={t:-1,clip:'',only:null,px:null};
 function pose(){
-  const f=frameAtSmooth(clipObj(),rig.t),   // xem trước nội suy cong, khớp với khung trung gian khi xuất ×2
-    flaps=flapPoints(P,clipObj(),rig.t), sheets={head:sheetFor('head'),body:sheetFor('body')};
+  const c=clipObj(), sheets={head:sheetFor('head'),body:sheetFor('body')};
   const only=rig.only && rig.part ? rig.part : null;
   // Chỉ miếng này thắng danh sách ẩn: đang soi riêng một miếng thì luôn thấy nó
-  const fig=bake(P,sheets,f,box,{only, flaps, fill:rig.fill ? block : null, outline:rig.autoOutline, hide:only ? [] : rig.hidden, fold:foldTone});
+  const fig=bakeAt(P,sheets,c,rig.t,box,bakeOpts({only, fill:rig.fill ? block : null, outline:rig.autoOutline, hide:only ? [] : rig.hidden}));
   if(rig.ghost && (ghostCache.t!==rig.t || ghostCache.clip!==rig.clip))
-    ghostCache={t:rig.t,clip:rig.clip,px:bake(P,block,f,box,{outline:false, flaps}).px};
+    ghostCache={t:rig.t,clip:rig.clip,px:bakeAt(P,block,c,rig.t,box,{outline:false,smooth:!comparingRaw && rig.smoothMotion}).px};
   return {fig, ghost:rig.ghost ? ghostCache.px : null};
 }
 const tmp=document.createElement('canvas'), tctx=tmp.getContext('2d');
@@ -185,9 +212,12 @@ function tick(){
   clearTimeout(timer);
   if(!P || !rig.playing) return;
   const c=clipObj(), n=c.frames.length;
+  const sub=(!comparingRaw && rig.smoothMotion) ? (c.fps<=4 ? 4 : c.fps<=8 ? 3 : 2) : 1;
+  const total=n*sub, effFps=c.fps*sub;
+  const si=Math.min(total-1,Math.floor(rig.t*effFps+1e-6));
   // clip một lần (đánh, nhảy) dừng nhịp ở khung cuối rồi mới lặp lại, như ô xem trước của project gốc
-  const i=keyIndex(), hold=!c.loop && i===n-1 ? 6 : 1;
-  timer=setTimeout(()=>{ rig.t=((i+1)%n)/c.fps; schedule(); tick(); }, 1000/c.fps*hold);
+  const hold=!c.loop && si===total-1 ? 6*sub : 1;
+  timer=setTimeout(()=>{ rig.t=((si+1)%total)/effFps; schedule(); tick(); }, 1000/effFps*hold);
 }
 function setPlaying(on){ rig.playing=on; if(on) tick(); else clearTimeout(timer); schedule(); }
 function step(d){ setPlaying(false); const n=nKeys(); rig.t=((keyIndex()+d+n)%n)/clipObj().fps; schedule(); }
@@ -525,13 +555,14 @@ function exportAll(){
   const sheets={head:sheetFor('head'),body:sheetFor('body')};
   if(!sheets.head && !sheets.body){ toast('Chọn ít nhất một sheet Đầu hoặc Thân để xuất.'); return; }
   const name=k=>{ const v=src[k]; return v==='block'?'khoi-mau':v==='none'||!v?null:v==='cur'?doc.name:(getLibraryItems()[v.slice(4)]?.name||doc.name); };
-  const inbetween=$('#rigInbetween')?.checked ? 2 : 1;
-  const baked=bakeClips(P,sheets,box,{outline:rig.autoOutline,fold:foldTone,inbetween});
+  const sub=rig.subframes ? 2 : 1;
+  const opts=bakeOpts({outline:rig.autoOutline, subframes:sub});
+  const baked=bakeClips(P,sheets,box,opts);
   const files=baked.map(b=>({name:b.file, data:rgbaPngBytes(b.w,b.h,b.px)}));
-  files.push({name:'puppet_bake.json', data:JSON.stringify(bakeManifest(P,box,baked,{head:name('head'),body:name('body')},{outline:rig.autoOutline}),null,2)});
+  files.push({name:'puppet_bake.json', data:JSON.stringify(bakeManifest(P,box,baked,{head:name('head'),body:name('body')},opts),null,2)});
   const zip=sanitizeFilename([name('head'),name('body')].filter(Boolean).join('_'),'roi')+'_roi.zip';
   offerDownload(makeZip(files),zip,'application/zip',$('#rigNote'));
-  toast('Đã xuất '+baked.length+' động tác, khung '+box.w+'×'+box.h+(inbetween>1?', có khung trung gian ×2':'')+'.');
+  toast('Đã xuất '+baked.length+' động tác'+(sub>1?' (×'+sub+' khung mượt)':'')+', khung '+box.w+'×'+box.h+'.');
 }
 
 /* ---------------- file nhân vật (.json) ---------------- */
@@ -599,7 +630,7 @@ function rebuild(){
   const grown=box.w!==box0.w||box.h!==box0.h||box.fx!==box0.fx||box.fy!==box0.fy;
   $('#rigInfo').textContent='Khung xương '+P.bones.length+' xương · '+Object.keys(P.clips).length+' động tác · khung xuất '+box.w+'×'+box.h+', điểm chân ('+box.fx+', '+box.fy+').'+
     (grown ? ' ⚠ Dáng đã sửa làm khung xuất khác bản gốc ('+box0.w+'×'+box0.h+', điểm chân '+box0.fx+', '+box0.fy+').' : '');
-  $('#rigExample').textContent=sheetFileName('run',box,P.clips.run.frames.length);
+  $('#rigExample').textContent=sheetFileName('run',box,P.clips.run.frames.length*(rig.subframes?2:1));
   const n=editedCount(), stale=stalePoses(P0,poses).length;
   $('#rigPoseInfo').textContent=n ? 'Đã sửa '+n+' khung ở '+Object.keys(poses).length+' động tác'+(stale ? ' · ⚠ '+stale+' khung sửa trên dữ liệu gốc đã đổi' : '')+'. Rối xem và file xuất dùng dáng đã sửa.' : 'Chưa sửa khung nào.';
 }
@@ -646,7 +677,7 @@ function paintPose(){
   const g=cv.getContext('2d'); g.imageSmoothingEnabled=false; g.clearRect(0,0,W,H);
   const c=clipObj(), i=keyIndex(), n=c.frames.length, sheets={head:sheetFor('head'),body:sheetFor('body')};
   // đang chỉnh dáng thì ô chưa vẽ luôn hiện khối mẫu: không có hình thì không biết đang kéo cái gì
-  const shot=t=>{ const px=bake(P,sheets,frameAtSmooth(c,t),B,{flaps:flapPoints(P,c,t),fill:block,outline:rig.autoOutline,hide:rig.hidden,fold:foldTone}).px;
+  const shot=t=>{ const px=bakeAt(P,sheets,c,t,B,bakeOpts({fill:block,outline:rig.autoOutline,hide:rig.hidden,smear:rig.playing && !comparingRaw && rig.smoothMotion})).px;
     const k=document.createElement('canvas'); k.width=B.w; k.height=B.h;
     const im=k.getContext('2d').createImageData(B.w,B.h); new Uint32Array(im.data.buffer).set(px); k.getContext('2d').putImageData(im,0,0); return k; };
   const X=x=>v.ox+x*z, Y=y=>v.oy+y*z, put=img=>g.drawImage(img,X(-B.fx),Y(-B.fy),B.w*z,B.h*z);
@@ -906,6 +937,25 @@ export function bindPuppet(){
   toggleBtn('#rigOnly','only',()=>{ if(rig.only && !rig.part) toast('Chọn một miếng để xem riêng.'); });
   toggleBtn('#rigPipBtn','pip');
   toggleBtn('#rigOutline','autoOutline');
+  toggleBtn('#rigRotSprite','rotSprite');
+  toggleBtn('#rigSmooth','smoothMotion',()=>{ if(rig.playing) tick(); });
+  toggleBtn('#rigShader','shaderArt');
+  toggleBtn('#rigSubframes','subframes',()=>{ if(P) $('#rigExample').textContent=sheetFileName('run',box,P.clips.run.frames.length*(rig.subframes?2:1)); });
+  const cmpBtn=$('#rigCompare');
+  if(cmpBtn){
+    const setCmp=on=>{
+      if(comparingRaw===on) return;
+      comparingRaw=on;
+      cmpBtn.classList.toggle('on',on);
+      if(rig.playing) tick();
+      schedule();
+    };
+    cmpBtn.addEventListener('pointerdown',e=>{ e.preventDefault(); cmpBtn.setPointerCapture?.(e.pointerId); setCmp(true); });
+    for(const ev of ['pointerup','pointercancel','lostpointercapture']) cmpBtn.addEventListener(ev,()=>setCmp(false));
+    cmpBtn.addEventListener('keydown',e=>{ if(e.key===' '||e.key==='Enter'){ e.preventDefault(); setCmp(true); } });
+    cmpBtn.addEventListener('keyup',e=>{ if(e.key===' '||e.key==='Enter') setCmp(false); });
+    cmpBtn.addEventListener('blur',()=>setCmp(false));
+  }
   $('#rigShowAll').addEventListener('click',()=>{ rig.hidden=[]; remember(); updateShow(); schedule(); });
   toggleBtn('#rigLock','lock',()=>{ if(!rig.lock && isSheet()){ view.sel=null; render(); } else if(rig.part && isSheet()){ view.sel=cellRect(rig.part); render(); } });
   $('#rigPipHide').addEventListener('click',()=>{ rig.pip=false; remember(); $('#rigPipBtn').classList.remove('on'); $('#rigPipBtn').setAttribute('aria-pressed','false'); schedule(); });
@@ -926,7 +976,7 @@ export function bindPuppet(){
   ['↖','↑','↗','←','·','→','↙','↓','↘'].forEach(k=>{
     if(k==='·'){ const s=document.createElement('span'); light.appendChild(s); return; }
     const b=document.createElement('button'); b.className='btn tiny'+(rig.light===k?' on':''); b.textContent=k; b.title='Ánh sáng từ hướng '+k;
-    b.addEventListener('click',()=>{ rig.light=k; remember(); [...light.children].forEach(x=>x.classList?.toggle('on',x===b)); if(rig.shadeSee){ clearShadeSee(); toggleShadeSee(); } });
+    b.addEventListener('click',()=>{ rig.light=k; remember(); [...light.children].forEach(x=>x.classList?.toggle('on',x===b)); if(rig.shadeSee){ clearShadeSee(); toggleShadeSee(); } schedule(); });
     light.appendChild(b);
   });
   $('#rigShadeSee').addEventListener('click',toggleShadeSee);
@@ -948,7 +998,7 @@ export function bindPuppet(){
     schedule();
   });
   window.addEventListener('pixelchange',()=>{ paintParts(); if($('#rigShadePane').classList.contains('on')) runRigLint(); });
-  window.addEventListener('palettechange',()=>runRigLint());
+  window.addEventListener('palettechange',()=>{ styKey=null; runRigLint(); schedule(); });
   window.addEventListener('resize',schedule);
   view.lockCell=lockCell;
 
