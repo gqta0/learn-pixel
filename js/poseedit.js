@@ -73,7 +73,7 @@ export function handles(P,f){
   const J=joints(P,f), out=[];
   const tip=(bone,label)=>out.push({id:'fk:'+bone,kind:'fk',bone,x:J[bone][2],y:J[bone][3],label});
   out.push({id:'hips',kind:'hips',bone:'pelvis',x:J.pelvis[0],y:J.pelvis[1],label:'Hông (dời cả người)'});
-  out.push({id:'lean',kind:'lean',bone:'pelvis',x:J.pelvis[2],y:J.pelvis[3],label:'Eo (nghiêng thân)'});   // mút xương hông: ngực mọc ngay từ khớp hông nên khớp ngực trùng tay nắm Hông
+  out.push({id:'lean',kind:'lean',bone:'pelvis',x:J.pelvis[2],y:J.pelvis[3],label:'Eo (nghiêng thân)'});   // mút xương hông: khớp ngực giờ chỉ cách tay nắm Hông ~2 px, dễ bấm nhầm
   out.push({id:'fk:chest',kind:'fk',bone:'chest',x:J.head[0],y:J.head[1],label:'Cổ (gập ngực)'});
   tip('head','Đỉnh đầu (nghiêng đầu)');
   for(const [u,l,end] of LIMBS){

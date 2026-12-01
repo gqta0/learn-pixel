@@ -39,12 +39,11 @@ test('the shipped puppet.json is the genesis.puppet.v1 export with both sheets a
   assert.deepEqual(flap,['top','rest']);
   assert.equal(order.indexOf('flap_left'),order.indexOf('chest')-1);
   assert.ok(order.indexOf('flap_right~')<order.indexOf('chest'));
-  // bỏ hông cho thân ngắn lại: ngực mọc thẳng từ khớp hông, ô Hông không còn ghép (xương hông vẫn là gốc cho clip, tay cầm)
+  // bỏ hông cho thân ngắn lại: ngực mọc ở nửa xương hông (cả đoạn thì ngắn quá), ô Hông không còn ghép (xương hông vẫn là gốc cho clip, tay nắm)
   assert.equal(order.indexOf('pelvis'),-1);
   assert.ok(!isDrawn(P,'pelvis') && isDrawn(P,'chest') && isDrawn(P,'far_thigh'));
-  for(const clip of Object.values(P.clips)) for(let i=0;i<clip.frames.length;i++){
-    const J=joints(P,keyPose(clip,i)); assert.ok(Math.hypot(J.chest[0]-J.pelvis[0],J.chest[1]-J.pelvis[1])<1e-9);
-  }
+  const B=n=>P.bones.find(b=>b.name===n);
+  assert.ok(Math.abs(Math.hypot(...B('chest').pos)/B('pelvis').length-0.5)<0.01);
   // bố cục có nghĩa: tay, chân gần ở bên trái thân, ô xa ở bên phải, đối xứng qua cột giữa
   const S=P.sheets.body.parts;
   for(const [far,near] of Object.entries(P.far_parts)) assert.ok(S[near].rect[2]<=S.chest.rect[0] && S[far].rect[0]>=S.chest.rect[2], far);              // ô ngực cao tới gần mắt cá: vẽ được áo dài
@@ -60,10 +59,11 @@ test('the foot is drawn above the shin in both legs (character.py GROUPS: thigh,
 });
 
 test('joint positions match the Python reference (frame_at + joints), tweened and looping',()=>{
-  // REF tính trên rối còn hông: bỏ hông thì mọi xương từ ngực trở lên dời đúng một vector hông (mút − khớp), xương chân giữ nguyên
-  const UP=new Set(['chest','head','near_hand','far_hand']);
+  // REF tính trên rối cũ (ngực ở mút xương hông): ngực giờ mọc ở phần s của xương hông, nên mọi xương từ ngực trở lên
+  // dời (1 − s) vector hông (mút − khớp), xương chân giữ nguyên
+  const UP=new Set(['chest','head','near_hand','far_hand']), B=n=>P.bones.find(b=>b.name===n), k=1-Math.hypot(...B('chest').pos)/B('pelvis').length;
   for(const r of REF){
-    const j=joints(P,frameAt(P.clips[r.clip],r.t)), [px,py,tx,ty]=r.joints.pelvis, d=[tx-px,ty-py,tx-px,ty-py];
+    const j=joints(P,frameAt(P.clips[r.clip],r.t)), [px,py,tx,ty]=r.joints.pelvis, d=[tx-px,ty-py,tx-px,ty-py].map(v=>v*k);
     for(const [bone,want0] of Object.entries(r.joints)){
       const want=UP.has(bone) ? want0.map((v,k)=>v-d[k]) : want0;
       want.forEach((v,k)=>assert.ok(Math.abs(j[bone][k]-v)<1e-5, r.clip+' t='+r.t+' '+bone+'['+k+']: '+j[bone][k]+' ≠ '+v));
