@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lò Pixel — Thử tỉ lệ</title>
+<style>
+:root{--bg:#251c24;--panel:#30262f;--line:#4a3f49;--ink:#f1edf2;--mute:#cdc1b5;--stone:#857870;--gold:#e8b04a;--stage:#3a3848;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px clamp(10px,2vw,24px);border-bottom:2px solid var(--line)}
+h1{margin:0;font-size:18px;font-weight:800}
+header a{color:var(--mute);font-size:13px}
+.sp{flex:1}
+button,select,.file,input[type=number]{background:var(--panel);color:var(--ink);border:2px solid var(--line);border-radius:0;font:inherit;padding:5px 9px;min-height:34px}
+button,.file,select{cursor:pointer}
+button:hover,.file:hover{border-color:var(--stone)}
+button:focus-visible,select:focus-visible,input:focus-visible,.file:focus-within{outline:2px solid var(--gold);outline-offset:1px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+main{display:grid;grid-template-columns:minmax(330px,430px) 1fr;gap:14px;padding:14px clamp(10px,2vw,24px);align-items:start}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.panel{background:var(--panel);padding:10px 12px}
+.rows{display:grid;grid-template-columns:auto 1fr 58px;gap:4px 8px;align-items:center}
+.rows h2{grid-column:1/-1;margin:10px 0 0;padding-top:8px;border-top:2px solid var(--line);font-size:13px;display:flex;justify-content:space-between;gap:8px}
+.rows h2:first-child{margin-top:0;border-top:0;padding-top:0}
+.rows h2 small{color:var(--stone);font:400 12px var(--mono)}
+.rows label{color:var(--mute);font-size:12px}
+input[type=range]{width:100%;accent-color:var(--gold);margin:0}
+input[type=number]{width:58px;padding:3px 4px;min-height:28px;font:12px var(--mono);text-align:right}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.stage{background:var(--stage);padding:8px;overflow:auto}
+.view{position:sticky;top:8px}
+@media (max-width:900px){.view{position:static}}
+canvas{display:block;image-rendering:pixelated;max-width:100%}
+.bar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px}
+.bar label{color:var(--mute);font-size:13px;display:flex;align-items:center;gap:5px}
+#stats{margin:8px 0 0;font:13px var(--mono);color:var(--mute);white-space:pre-wrap}
+#stats b{color:var(--gold);font-weight:600}
+.note{color:var(--stone);font-size:12px;margin:8px 0 0;max-width:70ch}
+#msg{color:var(--gold);font-size:13px;min-height:1.4em}
+</style>
+</head>
+<body>
+<header>
+  <h1>Thử tỉ lệ nhân vật</h1>
+  <a href="puppet.html">← Ghép rối</a>
+  <span class="sp"></span>
+  <label class="file">📂 Mở nhân vật (.nhanvat.json)<input type="file" id="open" accept=".json"></label>
+  <button id="block" type="button">Dùng khối mẫu</button>
+</header>
+<main>
+  <section class="panel" aria-label="Thông số">
+    <div class="tools">
+      <button id="reset" type="button">Đặt lại 100%</button>
+      <button id="copy" type="button" title="Chép các hệ số thành JSON để gửi cho người chỉnh rig">Chép thông số</button>
+      <button id="paste" type="button">Dán thông số</button>
+    </div>
+    <div id="msg" role="status"></div>
+    <div class="rows" id="rows"></div>
+  </section>
+  <section class="view">
+    <div class="bar">
+      <label>Động tác <select id="clip"></select></label>
+      <button id="play" type="button" aria-pressed="true">⏸ Dừng</button>
+      <label>Khung <input type="range" id="frame" min="0" max="0" value="0" style="width:120px"></label>
+      <label>Phóng <select id="zoom"><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
+      <label><input type="checkbox" id="outline" checked> Viền</label>
+      <label><input type="checkbox" id="ghost"> Chồng bản gốc mờ</label>
+    </div>
+    <div class="stage"><canvas id="cv"></canvas></div>
+    <p id="stats"></p>
+    <p class="note">Trái: rối gốc · Phải: sau khi chỉnh. Vạch đứt là 64 px. Đây là bản xem thử: nét vẽ được kéo giãn bằng máy (sẽ răng cưa),
+      góc khớp của động tác giữ nguyên nên dáng co chân sâu có thể lún hoặc hổng 1–2 px. Ưng bộ số nào thì bấm “Chép thông số” để áp vào rig thật.</p>
+  </section>
+</main>
+<script type="module">
+import {bakeAt, blockoutSheet, oldLayout, upgradeLayer} from './js/puppet.js';
+import {decodeDrawing} from './js/project-data.js';
+import {parseCharacter} from './js/charfile.js';
+import {scaleRig, noScale, GROUPS} from './js/buildlab.js';
+
+const $=s=>document.querySelector(s), KEY='lo-pixel-buildlab', KEY_CHAR='lo-pixel-buildlab-char';
+const P=await fetch('data/puppet.json',{cache:'no-cache'}).then(r=>r.json());
+const BOX={w:112,h:150,fx:50,fy:134};
+const say=t=>{ $('#msg').textContent=t; clearTimeout(say.t); say.t=setTimeout(()=>$('#msg').textContent='',4000); };
+const store=(k,v)=>{ try{ localStorage.setItem(k,v); }catch{} };
+
+/* ---- nhân vật: file .nhanvat.json hoặc khối mẫu ---- */
+const blockSheets=()=>({head:blockoutSheet(P,'head'), body:blockoutSheet(P,'body')});
+function sheetsOf(char){
+  const out=blockSheets();
+  for(const kind of ['head','body']){
+    const data=char[kind]?.data; if(!data) continue;
+    const d=decodeDrawing(data), px=new Uint32Array(d.w*d.h), [w,h]=P.sheets[kind].size;
+    d.layers.forEach((l,i)=>{ if(l.vis!==false) d.decoded[0][i].forEach((v,k)=>{ if(v>>>24) px[k]=v; }); });
+    const L=d.w===w&&d.h===h ? null : oldLayout(kind,d.w,d.h);
+    if(!L && (d.w!==w||d.h!==h)) throw new Error('sheet '+kind+' khổ '+d.w+'×'+d.h+' không khớp rig ('+w+'×'+h+')');
+    out[kind]={w,h,px:L ? upgradeLayer(L,px) : px};
+  }
+  return out;
+}
+let base=blockSheets();
+function loadChar(text,quiet){
+  try{ const c=parseCharacter(JSON.parse(text)); base=sheetsOf(c); store(KEY_CHAR,text); if(!quiet) say('Đã mở “'+c.name+'”.'); }
+  catch(e){ if(!quiet) say('Không mở được: '+e.message); return; }
+  changed();
+}
+
+/* ---- hệ số ---- */
+let S=noScale();
+try{ const saved=JSON.parse(localStorage.getItem(KEY)||'null'); if(saved) for(const k of Object.keys(S)) if(saved[k]) S[k]={l:+saved[k].l||1, w:+saved[k].w||1}; }catch{}
+const rows=$('#rows'), inputs=[];
+function addRow(id,title,lenName){
+  const h=document.createElement('h2'); h.innerHTML='<span></span><small></small>'; h.firstChild.textContent=title; h.dataset.id=id; rows.append(h);
+  for(const [axis,name] of [['l',lenName],['w','Rộng']]){
+    const lab=document.createElement('label'), r=document.createElement('input'), n=document.createElement('input');
+    lab.textContent=name; r.type='range'; r.min=50; r.max=200; r.step=1; n.type='number'; n.min=30; n.max=300; n.step=1;
+    r.setAttribute('aria-label',title+' — '+name+' (%)'); n.setAttribute('aria-label',title+' — '+name+' (%), gõ số');
+    const set=v=>{ v=Math.min(300,Math.max(30,+v||100)); S[id][axis]=v/100; r.value=v; n.value=v; };
+    r.oninput=()=>{ set(r.value); changed(); }; n.onchange=()=>{ set(n.value); changed(); };
+    inputs.push(()=>set(Math.round(S[id][axis]*100)));
+    rows.append(lab,r,n);
+  }
+}
+addRow('all','Cả người','Cao');
+for(const g of GROUPS) addRow(g.id,g.vi,g.len);
+const syncInputs=()=>inputs.forEach(f=>f());
+syncInputs();
+
+/* ---- dựng và vẽ ---- */
+let R=null, cache=new Map(), cache0=new Map(), playing=true, t0=performance.now(), frame=0;
+const clipSel=$('#clip');
+for(const [name,c] of Object.entries(P.clips)) clipSel.add(new Option(name+' · '+c.frames.length+' khung',name));
+const opt=()=>({outline:$('#outline').checked});
+const bbox=px=>{ let x0=1e9,y0=1e9,x1=-1,y1=-1; for(let i=0;i<px.length;i++) if(px[i]){ const x=i%BOX.w,y=(i-x)/BOX.w; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } return x1<0 ? {w:0,h:0} : {w:x1-x0+1,h:BOX.fy-y0}; };
+function changed(){
+  R=scaleRig(P,base,S); cache.clear(); cache0.clear(); store(KEY,JSON.stringify(S));
+  const len=(Q,b)=>Q.bones.find(x=>x.name===b).length;
+  for(const h of rows.querySelectorAll('h2')){
+    const g=GROUPS.find(x=>x.id===h.dataset.id), b=g?.bones[0];
+    h.lastChild.textContent = b ? len(P,b).toFixed(1)+' → '+len(R.P,b).toFixed(1)+' px' : g?.id==='flap' ? P.flaps.rest_length.toFixed(1)+' → '+R.P.flaps.rest_length.toFixed(1)+' px' : '';
+  }
+  const a=bbox(bakeAt(P,base,P.clips.idle,0,BOX,{outline:false}).px), b=bbox(bakeAt(R.P,R.sheets,R.P.clips.idle,0,BOX,{outline:false}).px);
+  const hip=Q=>-Q.bones[0].pos[1];
+  $('#stats').innerHTML='Đứng yên, không tính viền:\n  cao  '+a.h+' → <b>'+b.h+' px</b>     rộng  '+a.w+' → <b>'+b.w+' px</b>\n  hông cách đất  '+hip(P).toFixed(1)+' → <b>'+hip(R.P).toFixed(1)+' px</b> ('+Math.round(hip(R.P)/b.h*100)+'% chiều cao)';
+  draw();
+}
+const cv=$('#cv'), ctx=cv.getContext('2d'), tmp=document.createElement('canvas'); tmp.width=BOX.w; tmp.height=BOX.h; const tctx=tmp.getContext('2d');
+function baked(which,name,i){
+  const c=which ? cache : cache0, k=name+':'+i;
+  if(!c.has(k)){ const Q=which ? R.P : P, sh=which ? R.sheets : base; c.set(k,bakeAt(Q,sh,Q.clips[name],i/Q.clips[name].fps,BOX,opt()).px); }
+  return c.get(k);
+}
+function blit(px,x,alpha=1){
+  tctx.putImageData(new ImageData(new Uint8ClampedArray(px.buffer,px.byteOffset,px.byteLength),BOX.w,BOX.h),0,0);
+  ctx.globalAlpha=alpha; ctx.drawImage(tmp,x,0); ctx.globalAlpha=1;
+}
+function draw(){
+  if(!R) return;
+  const z=+$('#zoom').value, name=clipSel.value, W=BOX.w*2;
+  if(cv.width!==W*z||cv.height!==BOX.h*z){ cv.width=W*z; cv.height=BOX.h*z; }
+  ctx.setTransform(z,0,0,z,0,0); ctx.imageSmoothingEnabled=false; ctx.clearRect(0,0,W,BOX.h);
+  ctx.fillStyle='#5a5868'; ctx.fillRect(0,BOX.fy,W,1);
+  ctx.fillStyle='#6f6c80'; for(let x=0;x<W;x+=4) ctx.fillRect(x,BOX.fy-64,2,1);
+  blit(baked(0,name,frame),0);
+  if($('#ghost').checked) blit(baked(0,name,frame),BOX.w,0.3);
+  blit(baked(1,name,frame),BOX.w);
+}
+function tick(now){
+  const c=P.clips[clipSel.value], n=c.frames.length;
+  if(playing){ const f=Math.floor((now-t0)/1000*c.fps)%n; if(f!==frame){ frame=f; $('#frame').value=f; draw(); } }
+  requestAnimationFrame(tick);
+}
+const setClip=()=>{ $('#frame').max=P.clips[clipSel.value].frames.length-1; frame=0; t0=performance.now(); draw(); };
+clipSel.onchange=setClip;
+$('#frame').oninput=e=>{ playing=false; $('#play').textContent='▶ Chạy'; $('#play').setAttribute('aria-pressed','false'); frame=+e.target.value; draw(); };
+$('#play').onclick=()=>{ playing=!playing; t0=performance.now()-frame*1000/P.clips[clipSel.value].fps; $('#play').textContent=playing ? '⏸ Dừng' : '▶ Chạy'; $('#play').setAttribute('aria-pressed',playing); };
+$('#zoom').onchange=draw; $('#ghost').onchange=draw;
+$('#outline').onchange=()=>{ cache.clear(); cache0.clear(); draw(); };
+$('#reset').onclick=()=>{ S=noScale(); syncInputs(); changed(); };
+$('#copy').onclick=async()=>{
+  const text=JSON.stringify({schema:'lo-pixel.build.v1', scale:S, bones:Object.fromEntries(R.P.bones.map(b=>[b.name,+b.length.toFixed(3)]))},null,1);
+  try{ await navigator.clipboard.writeText(text); say('Đã chép thông số.'); }catch{ prompt('Chép đoạn này:',text); }
+};
+$('#paste').onclick=()=>{
+  const text=prompt('Dán thông số (JSON đã chép từ trang này):'); if(!text) return;
+  try{ const o=JSON.parse(text).scale; S=noScale(); for(const k of Object.keys(S)) if(o[k]) S[k]={l:+o[k].l||1, w:+o[k].w||1}; syncInputs(); changed(); say('Đã dán.'); }
+  catch{ say('Đoạn dán không phải thông số của trang này.'); }
+};
+$('#open').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(f) loadChar(await f.text()); };
+$('#block').onclick=()=>{ base=blockSheets(); try{ localStorage.removeItem(KEY_CHAR); }catch{} changed(); };
+const last=(()=>{ try{ return localStorage.getItem(KEY_CHAR); }catch{ return null; } })();
+if(last) loadChar(last,true); else changed();
+setClip(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>

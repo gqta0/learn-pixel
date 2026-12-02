@@ -158,7 +158,7 @@ export function placements(P,f,flaps=null){
       for(let i=0;i<3;i++){ xs.push(pts[i+1][0]-hx); vys.push(Math.max(pts[i+1][1]-pts[i][1],seg*FLAP_FLAT)); }
       const folds=foldRows(xs,c.joint[1],seg);
       for(let i=0,y=hy;i<3;y+=vys[i++])
-        out.push({g,part,bone,far,x:hx,y,kind:'body',turn:0,sway:{xs,i,vy:vys[i],seg,folds},
+        out.push({g,part,bone,far,x:hx,y,kind:'body',turn:0,sway:{xs,i,vy:vys[i],seg,folds,hy},
           piv:[c.joint[0],c.joint[1]+i*seg], rows:[i ? c.joint[1]+i*seg : cut, i<2 ? c.joint[1]+(i+1)*seg : Infinity]});
       return;
     }
@@ -187,7 +187,11 @@ function rootAnchor(P,list){
   return {x:root.x, y:root.y, jx, jy, nx:Math.round(root.x-jx+1e-7), ny:Math.round(root.y-jy+1e-7)};
 }
 const snapRel=(v,j,r,rj,rn)=>rj+rn+Math.round(v-r-(j-rj)+1e-7)+(j-rj);
-const snapXY=(p,jx,jy,a)=>a ? [snapRel(p.x,jx,a.x,a.jx,a.nx), snapRel(p.y,jy,a.y,a.jy,a.ny)] : [snap(p.x,jx), snap(p.y,jy)];
+// các dải của một vạt dời theo cùng một độ làm tròn với bản lề: làm tròn riêng từng dải thì giữa hai dải có thể hở một hàng
+const snapXY=(p,jx,jy,a)=>{
+  if(p.sway){ const [x,y]=snapXY({x:p.x,y:p.sway.hy},jx,jy-p.sway.i*p.sway.seg,a); return [x,y+p.y-p.sway.hy]; }
+  return a ? [snapRel(p.x,jx,a.x,a.jx,a.nx), snapRel(p.y,jy,a.y,a.jy,a.ny)] : [snap(p.x,jx), snap(p.y,jy)];
+};
 /* chỗ đặt từng miếng trong khung (X, Y) như bake làm tròn */
 export function snapPlacements(P,list,box=frameBox(P),opt={}){
   const a=opt.jointBridge ? rootAnchor(P,list) : null;
@@ -239,7 +243,7 @@ const WAIST_ABOVE=2;
 const LOWER_BODY=new Set(['pelvis','thigh','shin','foot','far_thigh','far_shin','far_foot','flap_left','flap_back','flap_right']);
 export function bake(P,sheets,f,box,opt={}){
   const W=box.w, H=box.h, out=new Uint32Array(W*H), who=new Uint8Array(W*H), names=partsOf(P);
-  const gpx=new Uint32Array(W*H), gwho=new Uint8Array(W*H), gsrc=new Uint8Array(W*H), empty=cellEmptiness(P,sheets);
+  const gpx=new Uint32Array(W*H), gwho=new Uint8Array(W*H), gsrc=new Uint8Array(W*H), gfold=new Uint8Array(W*H), empty=cellEmptiness(P,sheets);
   const marks=new Map(), markOf=(sh,kind)=>{ if(!marks.has(sh)) marks.set(sh,drawnMarks(P,sh,kind)); return marks.get(sh); };
   const boneMap=new Map(P.bones.map(b=>[b.name,b]));
   const pose=joints(P,f), list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]);
@@ -302,7 +306,14 @@ export function bake(P,sheets,f,box,opt={}){
           }
           const o=oy*W+ox, m=mk[sy*sh.w+sx];
           if(!solid(v)){ if(!gpx[o]) gsrc[o]|=m&NOTCH; continue; }
-          const c0=p.sway && p.sway.folds.has(sy) ? tone(v) : v;               // nếp gấp của vạt: đậm thêm một tông
+          // nếp gấp của vạt: đậm thêm một tông. Vạt dẹt lại thì có hàng trên sheet bị nhảy qua: hàng nếp nằm giữa hàng này
+          // và hàng kế dưới cũng tính, không thì nếp biến mất ở đúng khung vạt gập (sit, khung 2 với chân dài).
+          let fold=false;
+          if(p.sway && p.sway.folds.size){ const nx=Math.max(sy+1,Math.floor(jy+(dy+1)/p.sway.vy*p.sway.seg)); for(let r=sy;r<nx;r++) if(p.sway.folds.has(r)) fold=true; }
+          // dải dưới của vạt vẽ sau, chồng lên hàng cuối của dải trên khi vạt dẹt: không được xoá hàng nếp vừa tô
+          if(p.sway && gfold[o]===id && !fold) continue;
+          if(fold) gfold[o]=id;
+          const c0=fold ? tone(v) : v;
           gpx[o]=dark ? farShade(c0) : c0; gwho[o]=id; gsrc[o]=m; any=true;
         }
       if(p.bone && !p.sway){
@@ -446,86 +457,126 @@ function cellEmptiness(P,sheets){
    (Dòng Thân 69×112 → 76×112 của bản vạt áo rộng đã bỏ khi đổi sang khung chibi.)
    Mỗi ô: [ô cũ, dx, dy, ô mới] — pixel dời ra ngoài ô mới thì bỏ (chốt an toàn; các dòng hiện tại đều vừa trọn).
    ponytail: mỗi khổ cũ một dòng thẳng tới khổ hiện tại; khổ cũ hơn nữa thì báo vẽ lại. */
-export const OLD_LAYOUTS=[                  // mọi khổ Thân cũ còn dời được, mỗi khổ một dòng thẳng tới khổ hiện tại (88×114)
-  {kind:'body', from:[76,103], to:[88,114], move:[   // 76x103
+export const OLD_LAYOUTS=[                  // mọi khổ Thân cũ còn dời được, mỗi khổ một dòng thẳng tới khổ hiện tại (94×121)
+  {kind:'body', from:[76,103], to:[94,121], move:[   // 76x103
     [[4,1,14,17],11,3,[2,1,30,29]],   // upper_arm
     [[4,18,13,33],11,15,[2,30,30,56]],   // forearm
-    [[4,34,14,44],-1,44,[2,77,14,89]],   // hand
-    [[16,1,27,18],-12,57,[3,57,16,76]],   // thigh
-    [[16,19,26,35],2,39,[17,57,29,75]],   // shin
-    [[15,36,28,44],1,42,[15,77,30,87]],   // foot
-    [[34,1,43,15],5,1,[38,1,49,17]],   // neck
+    [[4,34,14,44],-1,47,[2,80,14,92]],   // hand
+    [[16,1,27,18],-12,57,[3,57,16,79]],   // thigh
+    [[16,19,26,35],2,39,[17,57,29,78]],   // shin
+    [[15,36,28,44],1,45,[15,80,30,90]],   // foot
+    [[34,1,43,15],5,1,[38,1,49,18]],   // neck
     [[29,16,47,61],6,5,[31,18,57,70]],   // chest
     [[32,62,45,79],5,10,[36,71,51,90]],   // pelvis
-    [[49,1,60,18],24,57,[72,57,85,76]],   // far_thigh
-    [[50,19,60,35],10,39,[59,57,71,75]],   // far_shin
-    [[48,36,61,44],11,42,[58,77,73,87]],   // far_foot
+    [[49,1,60,18],24,57,[72,57,85,79]],   // far_thigh
+    [[50,19,60,35],10,39,[59,57,71,78]],   // far_shin
+    [[48,36,61,44],11,45,[58,80,73,90]],   // far_foot
     [[62,1,72,17],0,3,[58,1,86,29]],   // far_upper_arm
     [[62,18,71,33],0,15,[58,30,86,56]],   // far_forearm
-    [[62,34,72,44],13,44,[74,77,86,89]],   // far_hand
-    [[1,80,25,102],14,11,[1,91,30,113]],   // flap_left
-    [[26,80,50,102],6,11,[31,91,57,113]],   // flap_back
-    [[51,80,75,102],-2,11,[58,91,87,113]],   // flap_right
+    [[62,34,72,44],13,47,[74,80,86,92]],   // far_hand
+    [[1,80,25,102],14,14,[1,94,33,120]],   // flap_left
+    [[26,80,50,102],9,14,[34,94,60,120]],   // flap_back
+    [[51,80,75,102],4,14,[64,94,93,120]],   // flap_right
   ]},
-  {kind:'body', from:[82,109], to:[88,114], move:[   // 82x109
+  {kind:'body', from:[82,109], to:[94,121], move:[   // 82x109
     [[2,1,14,19],12,2,[2,1,30,29]],   // upper_arm
     [[2,20,13,37],12,12,[2,30,30,56]],   // forearm
-    [[2,38,14,50],0,39,[2,77,14,89]],   // hand
-    [[16,1,29,20],-13,56,[3,57,16,76]],   // thigh
-    [[16,21,28,39],1,36,[17,57,29,75]],   // shin
-    [[15,40,30,50],0,37,[15,77,30,87]],   // foot
-    [[36,1,47,17],2,0,[38,1,49,17]],   // neck
+    [[2,38,14,50],0,42,[2,80,14,92]],   // hand
+    [[16,1,29,20],-13,56,[3,57,16,79]],   // thigh
+    [[16,21,28,39],1,36,[17,57,29,78]],   // shin
+    [[15,40,30,50],0,40,[15,80,30,90]],   // foot
+    [[36,1,47,17],2,0,[38,1,49,18]],   // neck
     [[31,18,51,65],3,2,[31,18,57,70]],   // chest
     [[34,66,49,85],2,5,[36,71,51,90]],   // pelvis
-    [[53,1,66,20],19,56,[72,57,85,76]],   // far_thigh
-    [[54,21,66,39],5,36,[59,57,71,75]],   // far_shin
-    [[52,40,67,50],6,37,[58,77,73,87]],   // far_foot
+    [[53,1,66,20],19,56,[72,57,85,79]],   // far_thigh
+    [[54,21,66,39],5,36,[59,57,71,78]],   // far_shin
+    [[52,40,67,50],6,40,[58,80,73,90]],   // far_foot
     [[68,1,80,19],-7,2,[58,1,86,29]],   // far_upper_arm
     [[68,20,79,37],-7,12,[58,30,86,56]],   // far_forearm
-    [[68,38,80,50],6,39,[74,77,86,89]],   // far_hand
-    [[1,86,27,108],9,5,[1,91,30,113]],   // flap_left
-    [[28,86,54,108],3,5,[31,91,57,113]],   // flap_back
-    [[55,86,81,108],-3,5,[58,91,87,113]],   // flap_right
+    [[68,38,80,50],6,42,[74,80,86,92]],   // far_hand
+    [[1,86,27,108],9,8,[1,94,33,120]],   // flap_left
+    [[28,86,54,108],6,8,[34,94,60,120]],   // flap_back
+    [[55,86,81,108],3,8,[64,94,93,120]],   // flap_right
   ]},
-  {kind:'body', from:[88,109], to:[88,114], move:[   // 88x109: ô tay rộng hết bề ngang mỗi bên, ngực nới; đùi + cẳng chân, bàn tay + bàn chân thành hai hàng; vạt trượt ra ngoài
+  {kind:'body', from:[88,109], to:[94,121], move:[   // 88x109: ô tay rộng hết bề ngang mỗi bên, ngực nới; đùi + cẳng chân, bàn tay + bàn chân thành hai hàng; vạt trượt ra ngoài
     [[2,1,14,19],12,2,[2,1,30,29]],   // upper_arm
     [[2,20,13,37],12,12,[2,30,30,56]],   // forearm
-    [[2,38,14,50],0,39,[2,77,14,89]],   // hand
-    [[16,1,29,20],-13,56,[3,57,16,76]],   // thigh
-    [[16,21,28,39],1,36,[17,57,29,75]],   // shin
-    [[15,40,30,50],0,37,[15,77,30,87]],   // foot
-    [[36,1,47,17],2,0,[38,1,49,17]],   // neck
+    [[2,38,14,50],0,42,[2,80,14,92]],   // hand
+    [[16,1,29,20],-13,56,[3,57,16,79]],   // thigh
+    [[16,21,28,39],1,36,[17,57,29,78]],   // shin
+    [[15,40,30,50],0,40,[15,80,30,90]],   // foot
+    [[36,1,47,17],2,0,[38,1,49,18]],   // neck
     [[31,18,51,65],3,2,[31,18,57,70]],   // chest
     [[34,66,49,85],2,5,[36,71,51,90]],   // pelvis
-    [[53,1,66,20],19,56,[72,57,85,76]],   // far_thigh
-    [[54,21,66,39],5,36,[59,57,71,75]],   // far_shin
-    [[52,40,67,50],6,37,[58,77,73,87]],   // far_foot
+    [[53,1,66,20],19,56,[72,57,85,79]],   // far_thigh
+    [[54,21,66,39],5,36,[59,57,71,78]],   // far_shin
+    [[52,40,67,50],6,40,[58,80,73,90]],   // far_foot
     [[68,1,80,19],-7,2,[58,1,86,29]],   // far_upper_arm
     [[68,20,79,37],-7,12,[58,30,86,56]],   // far_forearm
-    [[68,38,80,50],6,39,[74,77,86,89]],   // far_hand
-    [[1,86,30,108],9,5,[1,91,30,113]],   // flap_left
-    [[31,86,57,108],0,5,[31,91,57,113]],   // flap_back
-    [[58,86,87,108],-9,5,[58,91,87,113]],   // flap_right
+    [[68,38,80,50],6,42,[74,80,86,92]],   // far_hand
+    [[1,86,30,108],9,8,[1,94,33,120]],   // flap_left
+    [[31,86,57,108],3,8,[34,94,60,120]],   // flap_back
+    [[58,86,87,108],-3,8,[64,94,93,120]],   // flap_right
   ]},
-  {kind:'body', from:[88,113], to:[88,114], move:[   // 88x113: bản xếp thử ngày 2026-11-29 (ô tay 19 / 17 px)
+  {kind:'body', from:[88,113], to:[94,121], move:[   // 88x113: bản xếp thử ngày 2026-11-29 (ô tay 19 / 17 px)
     [[6,1,25,29],5,0,[2,1,30,29]],   // upper_arm
     [[7,30,24,56],4,0,[2,30,30,56]],   // forearm
-    [[2,77,14,89],0,0,[2,77,14,89]],   // hand
-    [[3,57,16,76],0,0,[3,57,16,76]],   // thigh
-    [[17,57,29,75],0,0,[17,57,29,75]],   // shin
-    [[15,77,30,87],0,0,[15,77,30,87]],   // foot
-    [[38,1,49,17],0,0,[38,1,49,17]],   // neck
+    [[2,77,14,89],0,3,[2,80,14,92]],   // hand
+    [[3,57,16,76],0,0,[3,57,16,79]],   // thigh
+    [[17,57,29,75],0,0,[17,57,29,78]],   // shin
+    [[15,77,30,87],0,3,[15,80,30,90]],   // foot
+    [[38,1,49,17],0,0,[38,1,49,18]],   // neck
     [[31,18,57,69],0,0,[31,18,57,70]],   // chest
     [[36,70,51,89],0,1,[36,71,51,90]],   // pelvis
-    [[72,57,85,76],0,0,[72,57,85,76]],   // far_thigh
-    [[59,57,71,75],0,0,[59,57,71,75]],   // far_shin
-    [[58,77,73,87],0,0,[58,77,73,87]],   // far_foot
+    [[72,57,85,76],0,0,[72,57,85,79]],   // far_thigh
+    [[59,57,71,75],0,0,[59,57,71,78]],   // far_shin
+    [[58,77,73,87],0,3,[58,80,73,90]],   // far_foot
     [[62,1,81,29],-4,0,[58,1,86,29]],   // far_upper_arm
     [[63,30,80,56],-5,0,[58,30,86,56]],   // far_forearm
-    [[74,77,86,89],0,0,[74,77,86,89]],   // far_hand
-    [[1,90,30,112],0,1,[1,91,30,113]],   // flap_left
-    [[31,90,57,112],0,1,[31,91,57,113]],   // flap_back
-    [[58,90,87,112],0,1,[58,91,87,113]],   // flap_right
+    [[74,77,86,89],0,3,[74,80,86,92]],   // far_hand
+    [[1,90,30,112],0,4,[1,94,33,120]],   // flap_left
+    [[31,90,57,112],3,4,[34,94,60,120]],   // flap_back
+    [[58,90,87,112],6,4,[64,94,93,120]],   // flap_right
+  ]},
+  {kind:'body', from:[88,114], to:[94,121], move:[   // 88x114
+    [[2,1,30,29],0,0,[2,1,30,29]],   // upper_arm
+    [[2,30,30,56],0,0,[2,30,30,56]],   // forearm
+    [[2,77,14,89],0,3,[2,80,14,92]],   // hand
+    [[3,57,16,76],0,0,[3,57,16,79]],   // thigh
+    [[17,57,29,75],0,0,[17,57,29,78]],   // shin
+    [[15,77,30,87],0,3,[15,80,30,90]],   // foot
+    [[38,1,49,17],0,0,[38,1,49,18]],   // neck
+    [[31,18,57,70],0,0,[31,18,57,70]],   // chest
+    [[36,71,51,90],0,0,[36,71,51,90]],   // pelvis
+    [[72,57,85,76],0,0,[72,57,85,79]],   // far_thigh
+    [[59,57,71,75],0,0,[59,57,71,78]],   // far_shin
+    [[58,77,73,87],0,3,[58,80,73,90]],   // far_foot
+    [[58,1,86,29],0,0,[58,1,86,29]],   // far_upper_arm
+    [[58,30,86,56],0,0,[58,30,86,56]],   // far_forearm
+    [[74,77,86,89],0,3,[74,80,86,92]],   // far_hand
+    [[1,91,30,113],0,3,[1,94,33,120]],   // flap_left
+    [[31,91,57,113],3,3,[34,94,60,120]],   // flap_back
+    [[58,91,87,113],6,3,[64,94,93,120]],   // flap_right
+  ]},
+  {kind:'body', from:[88,121], to:[94,121], move:[   // 88x121
+    [[2,1,30,29],0,0,[2,1,30,29]],   // upper_arm
+    [[2,30,30,56],0,0,[2,30,30,56]],   // forearm
+    [[2,80,14,92],0,0,[2,80,14,92]],   // hand
+    [[3,57,16,79],0,0,[3,57,16,79]],   // thigh
+    [[17,57,29,78],0,0,[17,57,29,78]],   // shin
+    [[15,80,30,90],0,0,[15,80,30,90]],   // foot
+    [[38,1,49,17],0,0,[38,1,49,18]],   // neck
+    [[31,18,57,70],0,0,[31,18,57,70]],   // chest
+    [[36,71,51,90],0,0,[36,71,51,90]],   // pelvis
+    [[72,57,85,79],0,0,[72,57,85,79]],   // far_thigh
+    [[59,57,71,78],0,0,[59,57,71,78]],   // far_shin
+    [[58,80,73,90],0,0,[58,80,73,90]],   // far_foot
+    [[58,1,86,29],0,0,[58,1,86,29]],   // far_upper_arm
+    [[58,30,86,56],0,0,[58,30,86,56]],   // far_forearm
+    [[74,80,86,92],0,0,[74,80,86,92]],   // far_hand
+    [[1,94,30,120],0,0,[1,94,33,120]],   // flap_left
+    [[31,94,57,120],3,0,[34,94,60,120]],   // flap_back
+    [[58,94,87,120],6,0,[64,94,93,120]],   // flap_right
   ]},
 ];
 export const oldLayout=(kind,w,h)=>OLD_LAYOUTS.find(l=>l.kind===kind && l.from[0]===w && l.from[1]===h)||null;

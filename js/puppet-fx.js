@@ -331,6 +331,8 @@ const mixRgba = (a, b, t) => rgba(
   (a >>> 24) || 255
 );
 
+const SNAP_SAT = 0.3;       // màu trong bảng rực hơn màu cần tìm quá chừng này (độ bão hoà 0–1) thì không bám vào
+const satOf = v => { const r = v & 255, g = (v >> 8) & 255, b = (v >> 16) & 255, mx = Math.max(r, g, b); return mx ? (mx - Math.min(r, g, b)) / mx : 0; };
 const stylistCache = new Map();
 
 /* Tạo bộ tra cứu dải màu có nhớ đệm cho một bảng màu + token chất liệu:
@@ -352,15 +354,18 @@ export function createPaletteStylist(palette = [], tokens = {}, outlineHex = '#2
      6% số pixel). Không có màu nào ở đúng phía thì lấy màu gần nhất của cả bảng. Không có bảng thì giữ màu sinh ra. */
   const snapPalette = (target, boundCol, wantDarker) => {
     if (!palInts.length) return target;
-    const baseLum = lum(boundCol), a = target >>> 24;
+    const baseLum = lum(boundCol), a = target >>> 24, tSat = satOf(target);
     let best = 0, bd = Infinity, any = 0, ad = Infinity;
     for (const p of palInts) {
       const d = distRgb(p, target);
       if (d < ad) { ad = d; any = p; }
       if (wantDarker ? lum(p) >= baseLum - 1 : lum(p) <= baseLum + 1) continue;
+      // không nhận màu rực hơn hẳn màu cần tìm: vải gần đen mà chỉ còn tím than, chàm ở phía tối hơn thì thà dùng màu viền
+      if (satOf(p) > tSat + SNAP_SAT) continue;
       if (d < bd) { bd = d; best = p; }
     }
-    const hit = bd < Infinity ? best : any;
+    const outlineOk = wantDarker && palInts.includes(outlineInt) && lum(outlineInt) < baseLum - 1;
+    const hit = bd < Infinity ? best : outlineOk ? outlineInt : any;
     return ((hit & 0xffffff) | (a << 24)) >>> 0;
   };
 
