@@ -279,9 +279,10 @@ const SHOULDER_GAP=4;
    cổ) — đáy ngực vẽ dài (vạt trước áo) cũng vậy. Trên nền trống và trên tay phía xa, ngực vẫn có viền. */
 const WAIST_ABOVE=2;
 const LOWER_BODY=new Set(['pelvis','thigh','shin','foot','far_thigh','far_shin','far_foot','flap_left','flap_back','flap_right']);
-/* Cổ chỉ có viền hai bên: trên là đầu, dưới là thân, không kẻ vạch ngang (anh, 2026-12-03). Mép dưới đầu chỗ chạm
-   cổ / thân không kẻ viền: bỏ pixel viền của nhóm đầu nằm trên cổ, ngực hay viền cũ, ở mọi chỗ từ gốc xương đầu trở
-   xuống (u ≤ HEAD_BELOW, u đo từ gốc đầu về phía đỉnh). Cằm trên nền trống vẫn có viền. */
+/* Cổ chỉ có viền hai bên: trên là đầu, dưới là thân, không kẻ vạch ngang (anh, 2026-12-03). Đầu và thân không kẻ
+   viền đè lên cổ (chỗ nối liền da). Mép dưới đầu chỗ chạm thân cũng không: bỏ pixel viền của nhóm đầu nằm trên ngực
+   hay viền cũ, ở mọi chỗ từ gốc xương đầu trở xuống (u ≤ HEAD_BELOW, u đo từ gốc đầu về phía đỉnh). Cằm trên nền
+   trống, vai trên nền trống vẫn có viền. */
 const HEAD_BELOW=1;
 export function bake(P,sheets,f,box,opt={}){
   const W=box.w, H=box.h, out=new Uint32Array(W*H), who=new Uint8Array(W*H), names=partsOf(P);
@@ -417,7 +418,12 @@ export function bake(P,sheets,f,box,opt={}){
       // một miếng vẽ ở hai nhóm (mép trên của vạt nằm dưới thân, phần còn lại nằm trên): không kẻ viền giữa hai phần
       if(who[i] && ((x>0&&gwho[i-1]===who[i])||(x<W-1&&gwho[i+1]===who[i])||(y>0&&gwho[i-W]===who[i])||(y<H-1&&gwho[i+W]===who[i]))) continue;
       if(isNeck && !((x>0&&gpx[i-1])||(x<W-1&&gpx[i+1]))) continue;       // cổ: chỉ viền hai bên
-      if(hj && out[i] && (who[i]===0||who[i]===neckId||who[i]===chestId) && (x+0.5-hx)*hdx+(y+0.5-hy)*hdy<=HEAD_BELOW) continue;   // mép dưới đầu
+      // mép dưới đầu: không viền đè lên cổ (ở đâu cũng vậy), lên thân / viền cũ thì từ gốc đầu trở xuống
+      if(hj && neckId && who[i]===neckId) continue;
+      // hở một hàng giữa đầu và cổ (cổ vẽ thấp): hàng đó lấy màu cổ ngay dưới thay vì kẻ viền, đầu nối liền cổ
+      if(hj && neckId && y>0 && y<H-1 && who[i+W]===neckId && gpx[i-W]){ out[i]=out[i+W]; who[i]=neckId; continue; }
+      if(hj && out[i] && (who[i]===0||who[i]===chestId) && (x+0.5-hx)*hdx+(y+0.5-hy)*hdy<=HEAD_BELOW) continue;
+      if(wj && neckId && who[i]===neckId) continue;                          // thân: không viền đè lên cổ chỗ nối
       if(sj && out[i] && Math.hypot(x+0.5-sx,y+0.5-sy)<=SHOULDER_GAP) continue;
       if(ua && out[i] && (x+0.5-sx)*ax+(y+0.5-sy)*ay<=0
         && [x>0&&i-1,x<W-1&&i+1,y>0&&i-W,y<H-1&&i+W].every(k=>k===false || !gpx[k] || gwho[k]===ua)) continue;
