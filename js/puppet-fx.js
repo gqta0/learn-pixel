@@ -561,7 +561,8 @@ export function shadePoseGroup(gpx, gwho, gsrc, W, H, light, stylist, allowById,
    cằm/đầu đổ bóng xuống cổ & ngực, tóc mái đổ bóng xuống trán, tay gần đổ bóng nhẹ lên thân, áo đổ bóng xuống đùi.
    Gọi SAU khi nhóm đã kẻ viền máy. `lined[i]` = pixel vừa được nhóm này kẻ viền: bóng rơi xuống pixel kế tiếp bên
    ngoài viền đó. (Tô trước khi kẻ viền thì viền vẽ đè đúng lên hàng pixel vừa tô: đã đo, mất 71% số pixel bóng.) */
-export function applyContactAO(out, who, gpx, gwho, W, H, light, stylist, lined = null) {
+/* `skip`: miếng (1 + chỉ số) không nhận bóng — opt.noShade của bake: tắt bóng một miếng là tắt cả bóng tiếp xúc rơi lên nó */
+export function applyContactAO(out, who, gpx, gwho, W, H, light, stylist, lined = null, skip = null) {
   const [lx, ly] = light || [-1, -1];
   const sxStep = lx === 0 ? 0 : -Math.sign(lx);
   const syStep = ly === 0 ? 1 : -Math.sign(ly);
@@ -588,7 +589,7 @@ export function applyContactAO(out, who, gpx, gwho, W, H, light, stylist, lined 
         if (touched[ti]) continue;
         const underWho = who[ti];
         // Chỉ đổ bóng lên pixel thịt/vải của nhóm khác (who > 0), không đè lên pixel viền (who === 0) hoặc cùng một miếng tách đôi
-        if (!underWho || underWho === myPart || !out[ti]) continue;
+        if (!underWho || underWho === myPart || !out[ti] || skip?.has(underWho)) continue;
         out[ti] = stylist.darker(out[ti], 1);
         touched[ti] = 1;
       }

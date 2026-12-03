@@ -290,6 +290,7 @@ export function bake(P,sheets,f,box,opt={}){
   const boneMap=new Map(P.bones.map(b=>[b.name,b]));
   const pose=joints(P,f), list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]), noShade=new Set(opt.noShade||[]);
   const neckId=names.indexOf('neck')+1, chestId=names.indexOf('chest')+1;
+  const noShadeIds=noShade.size ? new Set([...noShade].map(n=>names.indexOf(n)+1).filter(Boolean)) : null;
   const anchor=opt.jointBridge ? rootAnchor(P,list) : null;
   const needStylist=!!(opt.stylist || opt.rampFar || opt.dynamicLight || opt.contactAO || opt.selOut);
   const stylist=needStylist ? (opt.stylist || createPaletteStylist(opt.palette||[],opt.tokens||{},OUTLINE_HEX)) : null;
@@ -430,7 +431,7 @@ export function bake(P,sheets,f,box,opt={}){
       }
     }
     // bóng tiếp xúc sau khi kẻ viền: rơi xuống pixel ngay ngoài viền thay vì bị viền vẽ đè
-    if(opt.contactAO && stylist) applyContactAO(out,who,gpx,gwho,W,H,lightVec,stylist,lined);
+    if(opt.contactAO && stylist) applyContactAO(out,who,gpx,gwho,W,H,lightVec,stylist,lined,noShadeIds);
     for(let i=0;i<W*H;i++) if(gpx[i]){ out[i]=gpx[i]; who[i]=gwho[i]; }
   }
   return {px:out, who};
