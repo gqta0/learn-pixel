@@ -334,6 +334,8 @@ const mixRgba = (a, b, t) => rgba(
 const SNAP_SAT = 0.3;       // màu trong bảng rực hơn màu cần tìm quá chừng này (độ bão hoà 0–1) thì không bám vào
 const satOf = v => { const r = v & 255, g = (v >> 8) & 255, b = (v >> 16) & 255, mx = Math.max(r, g, b); return mx ? (mx - Math.min(r, g, b)) / mx : 0; };
 const stylistCache = new Map();
+// màu tối hơn DARK_LUM (độ sáng 0–255) đổ bóng / bắt sáng một bậc nhỏ (darkStep); DARK_HUE: lệch màu tối đa (distRgb)
+const DARK_LUM = 100, DARK_STEP = 18, DARK_HUE = 1500;
 
 /* Tạo bộ tra cứu dải màu có nhớ đệm cho một bảng màu + token chất liệu:
    - darker(v, steps): lùi `steps` bậc về phía bóng mát trên dải màu (bám chặt bảng màu nếu có).
@@ -369,6 +371,27 @@ export function createPaletteStylist(palette = [], tokens = {}, outlineHex = '#2
     return ((hit & 0xffffff) | (a << 24)) >>> 0;
   };
 
+  /* Màu tối (anh, 2026-12-03 "làm lại màu đổ bóng cho các màu tối"): theo nhóm bảng màu thì vải tối lùi một bậc là
+     ra đúng màu viền (bóng lẫn vào viền), tiến một bậc thì nhảy vọt sang xám sáng. Màu tối đổi một bậc nhỏ, giữ sắc:
+     bóng sáng hơn màu viền, sáng chỉ nhích DARK_STEP·1.8 độ sáng; trong bảng không có màu nào vừa thì để nguyên. */
+  const outLum = lum(outlineInt);
+  const darkStep = (v, dir) => {
+    const L = lum(v), a = v >>> 24, D = Math.max(10, Math.min(DARK_STEP, L * 0.3));
+    const ch = [v & 255, (v >> 8) & 255, (v >> 16) & 255], mx = Math.max(1, ...ch);
+    const t = ch.map(c => Math.max(0, Math.min(255, Math.round(dir < 0 ? c * (1 - D / Math.max(L, 1)) : c + D * (0.5 + c / (2 * mx))))));
+    const target = rgba(t[0], t[1], t[2], a || 255);
+    if (!palInts.length) return target;
+    const lo = dir < 0 ? Math.max(outLum + 3, L - D * 1.8) : L + 4, hi = dir < 0 ? L - 3 : L + D * 1.8;
+    let best = v, bd = DARK_HUE;
+    for (const p of palInts) {
+      const pl = lum(p);
+      if (p === outlineInt || pl < lo || pl > hi) continue;
+      const d = distRgb(p, target);
+      if (d < bd) { bd = d; best = ((p & 0xffffff) | (a << 24)) >>> 0; }
+    }
+    return best;
+  };
+
   const findGroup = hex => {
     const g = groups.find(item => item.colors.includes(hex));
     return g ? { colors: g.colors, idx: g.colors.indexOf(hex) } : null;
@@ -380,7 +403,8 @@ export function createPaletteStylist(palette = [], tokens = {}, outlineHex = '#2
     if (darkMemo.has(k)) return darkMemo.get(k);
     const a = v >>> 24, hex = intToHex(v), g = findGroup(hex);
     let res;
-    if (g && g.idx - steps >= 0) {
+    if (steps === 1 && lum(v) < DARK_LUM) res = darkStep(v, -1);
+    else if (g && g.idx - steps >= 0) {
       res = hexToInt(g.colors[g.idx - steps], a);
     } else if (g && g.idx > 0 && steps > g.idx) {
       const darkest = hexToInt(g.colors[0], a);
@@ -401,7 +425,8 @@ export function createPaletteStylist(palette = [], tokens = {}, outlineHex = '#2
     if (lightMemo.has(k)) return lightMemo.get(k);
     const a = v >>> 24, hex = intToHex(v), g = findGroup(hex);
     let res;
-    if (g && g.idx + steps < g.colors.length) {
+    if (steps === 1 && lum(v) < DARK_LUM) res = darkStep(v, 1);
+    else if (g && g.idx + steps < g.colors.length) {
       res = hexToInt(g.colors[g.idx + steps], a);
     } else if (g && g.idx < g.colors.length - 1) {
       res = hexToInt(g.colors[g.colors.length - 1], a);

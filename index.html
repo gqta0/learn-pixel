@@ -548,7 +548,23 @@
             <button class="btn tiny on" id="rigShader" type="button" aria-pressed="true" title="3. Đổ bóng động theo hướng sáng thế giới sau khi xoay, bóng tiếp xúc 1 px (AO), chi xa lùi dải màu &amp; viền chọn lọc (Sel-Out)">◐ Bóng động &amp; Sel-Out</button>
             <button class="btn tiny" id="rigCompare" type="button" title="Nhấn giữ để tạm thời xem thuật toán gốc ban đầu, thả ra để về bản nâng cấp">⇄ Giữ so bản gốc</button>
           </div>
-          <p class="kbd" style="margin:5px 0 0">Ẩn miếng chỉ áp dụng khi xem. Viền tự động và ba nhóm thuật toán áp dụng cả khi xuất.</p>
+          <div class="row" style="margin-top:8px">
+            <label class="mini" for="rigFold">Nếp vạt áo</label>
+            <select id="rigFold" class="grow" title="Nếp gấp của vạt áo — cả rối xem lẫn file xuất">
+              <option value="both">Dọc theo thớ + dồn vải</option>
+              <option value="grain">Dọc cố định theo thớ</option>
+              <option value="gather">Dọc theo độ dồn vải</option>
+              <option value="rows">Ngang (kiểu cũ)</option>
+              <option value="none">Không nếp</option>
+            </select>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <p class="mini grow" id="rigShadeLabel" style="margin:0">Đổ bóng động theo miếng</p>
+            <button class="btn tiny" id="rigShadeAll" title="Bật lại đổ bóng cho mọi miếng">Bật hết</button>
+          </div>
+          <div class="rig-show-sides"><span>Phía gần</span><span>Phía xa</span></div>
+          <div class="rig-show" id="rigShade" role="group" aria-labelledby="rigShadeLabel"></div>
+          <p class="kbd" style="margin:5px 0 0">Ẩn miếng chỉ áp dụng khi xem. Viền tự động, ba nhóm thuật toán và bật / tắt bóng từng miếng áp dụng cả khi xuất.</p>
         </div>
 
         <div class="block">

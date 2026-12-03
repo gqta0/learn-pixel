@@ -122,6 +122,44 @@ export function foldRows(xs,jointY,seg){
   }
   return rows;
 }
+/* Nếp dọc theo thớ vải (anh, 2026-12-03: nếp ngang "nhìn bẩn mắt"). opt.foldStyle:
+   'grain'  — nếp cố định: 1–2 đường dọc chia đều bề ngang từng hàng của ô vạt (nên xoè theo gấu), từ dưới bản lề
+              PLEAT_FROM đoạn xuống gấu; đường tối 1 px, pixel kế bên phía đón sáng sáng lên một bậc (khi có stylist).
+   'gather' — nếp theo độ dồn vải: mỗi dải của vạt đo mức dồn (vải nghiêng / dẹt lại + gập ở khớp trên nó), làm tròn
+              thành 0 / 1 / 2 (không nhấp nháy). Mức 1: thêm nếp giữa các nếp cố định trong dải đó; mức 2: có cả sườn sáng.
+   'both' (mặc định) — cả hai · 'rows' — nếp ngang cũ (foldRows) · 'none' — không nếp.
+   Chỉ tô lên màu vải chính của ô (màu chiếm ≥ PLEAT_CLOTH diện tích): viền, gấu trắng, hoạ tiết giữ nguyên.
+   Các nếp cách nhau ít nhất PLEAT_GAP px; nếp nào sát hơn thì bỏ. */
+export const PLEAT_FROM=0.4, PLEAT_CLOTH=0.15, PLEAT_GAP=3, GATHER=0.25, GATHER_DEEP=0.6;
+export function gatherLevels(xs,raw,seg){
+  return [0,1,2].map(i=>{
+    const bend=i ? Math.abs((xs[i+1]-xs[i])-(xs[i]-xs[i-1]))/seg : 0;
+    const g=1-Math.max(0,Math.min(1,raw[i]/seg))+bend;
+    return g>=GATHER_DEEP ? 2 : g>=GATHER ? 1 : 0;
+  });
+}
+/* ô vạt trên sheet → {spans: hàng → [trái, phải] của phần đã vẽ, cloth: tập màu vải chính, n: số nếp cố định} */
+function pleatInfo(sh,c){
+  const [x0,y0,x1,y1]=c.rect, spans=new Map(), count=new Map(); let area=0, wide=0;
+  for(let y=y0;y<y1;y++){ let l=Infinity, r=-1;
+    for(let x=x0;x<x1;x++){ const v=sh.px[y*sh.w+x]; if(!(v>>>24)) continue; l=Math.min(l,x); r=x; area++; count.set(v,(count.get(v)||0)+1); }
+    if(r>=0){ spans.set(y,[l,r]); wide=Math.max(wide,r-l+1); } }
+  const cloth=new Set([...count].filter(([,n])=>n>=area*PLEAT_CLOTH).map(([v])=>v));
+  return {spans,cloth,n:wide>=10 ? 2 : 1};
+}
+/* 0: không nếp · 1: rãnh tối · 2: sườn sáng — cho pixel (sx, sy) của ô vạt ở dải sway của tư thế này */
+function pleatAt(info,sway,jy,sx,sy,style,lx){
+  const d=(sy+0.5-jy)/sway.seg, span=info.spans.get(sy);
+  if(d<PLEAT_FROM || !span) return 0;
+  const [l,r]=span, w=r-l+1, n=info.n, lines=[];
+  const add=(f,deep)=>{ const x=l+Math.floor(w*f); if(lines.every(q=>Math.abs(q.x-x)>=PLEAT_GAP)) lines.push({x,deep}); };
+  const lvl=style==='grain' ? 0 : sway.gather[Math.min(2,Math.floor(d))];
+  if(style!=='gather' || lvl) for(let k=1;k<=n;k++) add(k/(n+1),true);
+  if(lvl) for(let k=0;k<=n;k++) add((k+0.5)/(n+1),lvl>=2);
+  const side=lx>0 ? -1 : 1;                       // rãnh: thành bên kia rãnh quay về phía nguồn sáng
+  for(const q of lines){ if(sx===q.x) return 1; if(q.deep && sx===q.x+side) return 2; }
+  return 0;
+}
 /* Độ dời ngang của vạt ở độ sâu u (tính bằng số đoạn, 0 = bản lề, 3 = gấu): đường cong trơn (Hermite) qua bốn khớp
    của chuỗi, rời thắt lưng theo phương thẳng đứng. Ba đoạn thẳng nối nhau để lại hai nếp gãy trên vạt. */
 export function swayX(xs,u){
@@ -154,11 +192,11 @@ export function placements(P,f,flaps=null){
       const seg=P.flaps.rest_length/3, [hx,hy]=pts[0], cut=Math.floor(c.joint[1])+1;     // cut: hàng đầu tiên dưới hàng bản lề
       if(which!=='rest') out.push({g,part,bone,far,x:hx,y:hy,kind:'body',turn:0,piv:[c.joint[0],c.joint[1]],rows:[-Infinity,cut]});
       if(which==='top') return;
-      const xs=[0], vys=[];
-      for(let i=0;i<3;i++){ xs.push(pts[i+1][0]-hx); vys.push(Math.max(pts[i+1][1]-pts[i][1],seg*FLAP_FLAT)); }
-      const folds=foldRows(xs,c.joint[1],seg);
+      const xs=[0], vys=[], raw=[];
+      for(let i=0;i<3;i++){ xs.push(pts[i+1][0]-hx); raw.push(pts[i+1][1]-pts[i][1]); vys.push(Math.max(raw[i],seg*FLAP_FLAT)); }
+      const folds=foldRows(xs,c.joint[1],seg), gather=gatherLevels(xs,raw,seg);
       for(let i=0,y=hy;i<3;y+=vys[i++])
-        out.push({g,part,bone,far,x:hx,y,kind:'body',turn:0,sway:{xs,i,vy:vys[i],seg,folds,hy},
+        out.push({g,part,bone,far,x:hx,y,kind:'body',turn:0,sway:{xs,i,vy:vys[i],seg,folds,gather,hy},
           piv:[c.joint[0],c.joint[1]+i*seg], rows:[i ? c.joint[1]+i*seg : cut, i<2 ? c.joint[1]+(i+1)*seg : Infinity]});
       return;
     }
@@ -230,7 +268,7 @@ const solid=v=>(v>>>24)>0;
 const darken=(v,k)=>rgba(Math.round((v&255)*k),Math.round(((v>>8)&255)*k),Math.round(((v>>16)&255)*k),v>>>24);
 /* sheets: {head:{w,h,px}, body:{w,h,px}} (px Uint32 ABGR như ImageData; thiếu = không vẽ).
    opt.only: chỉ ghép một miếng (cả phía gần lẫn xa) · opt.fill: {head,body} sheet thay cho ô còn trống ·
-   opt.hide: các miếng không vẽ (cả phía gần lẫn xa) · opt.outline=false: bỏ viền · opt.flaps: điểm vạt áo (flapPoints) — dùng bakeAt cho gọn. Ô vạt áo trống nghĩa là
+   opt.hide: các miếng không vẽ (cả phía gần lẫn xa) · opt.noShade: các miếng không đổ bóng động · opt.outline=false: bỏ viền · opt.flaps: điểm vạt áo (flapPoints) — dùng bakeAt cho gọn. Ô vạt áo trống nghĩa là
    nhân vật không mặc áo dài, nên không lấy khối mẫu thay vào. Trả về {px, who}: who[i] = 1 + chỉ số miếng trong PARTS_OF(P) ở pixel đó. */
 export function partsOf(P){ return [...Object.keys(P.sheets.head.parts),...Object.keys(P.sheets.body.parts)]; }
 /* Không kẻ viền ngang chỗ tay nối vào người: nhóm tay gần bỏ pixel viền cách khớp vai gần ≤ SHOULDER_GAP px (tâm pixel
@@ -241,17 +279,25 @@ const SHOULDER_GAP=4;
    cổ) — đáy ngực vẽ dài (vạt trước áo) cũng vậy. Trên nền trống và trên tay phía xa, ngực vẫn có viền. */
 const WAIST_ABOVE=2;
 const LOWER_BODY=new Set(['pelvis','thigh','shin','foot','far_thigh','far_shin','far_foot','flap_left','flap_back','flap_right']);
+/* Cổ chỉ có viền hai bên: trên là đầu, dưới là thân, không kẻ vạch ngang (anh, 2026-12-03). Mép dưới đầu chỗ chạm
+   cổ / thân không kẻ viền: bỏ pixel viền của nhóm đầu nằm trên cổ, ngực hay viền cũ, ở mọi chỗ từ gốc xương đầu trở
+   xuống (u ≤ HEAD_BELOW, u đo từ gốc đầu về phía đỉnh). Cằm trên nền trống vẫn có viền. */
+const HEAD_BELOW=1;
 export function bake(P,sheets,f,box,opt={}){
   const W=box.w, H=box.h, out=new Uint32Array(W*H), who=new Uint8Array(W*H), names=partsOf(P);
   const gpx=new Uint32Array(W*H), gwho=new Uint8Array(W*H), gsrc=new Uint8Array(W*H), gfold=new Uint8Array(W*H), empty=cellEmptiness(P,sheets);
   const marks=new Map(), markOf=(sh,kind)=>{ if(!marks.has(sh)) marks.set(sh,drawnMarks(P,sh,kind)); return marks.get(sh); };
   const boneMap=new Map(P.bones.map(b=>[b.name,b]));
-  const pose=joints(P,f), list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]);
+  const pose=joints(P,f), list=placements(P,f,opt.flaps), hide=new Set(opt.hide||[]), noShade=new Set(opt.noShade||[]);
+  const neckId=names.indexOf('neck')+1, chestId=names.indexOf('chest')+1;
   const anchor=opt.jointBridge ? rootAnchor(P,list) : null;
   const needStylist=!!(opt.stylist || opt.rampFar || opt.dynamicLight || opt.contactAO || opt.selOut);
   const stylist=needStylist ? (opt.stylist || createPaletteStylist(opt.palette||[],opt.tokens||{},OUTLINE_HEX)) : null;
   const lightVec=Array.isArray(opt.dynamicLight) ? opt.dynamicLight : (opt.lightVec || [-1,-1]);
-  const tone=opt.fold || (stylist ? v=>stylist.darker(v,1) : clothDarker);
+  const tone=opt.fold || (stylist ? v=>stylist.darker(v,1) : clothDarker), ridge=stylist ? v=>stylist.lighter(v,1) : v=>v;
+  const foldStyle=opt.foldStyle||'both', pleats=new Map(), pleatOf=(sh,cell)=>{
+    const k=pleats.get(sh)||pleats.set(sh,new Map()).get(sh);
+    if(!k.has(cell)) k.set(cell,pleatInfo(sh,P.sheets.body.parts[cell])); return k.get(cell); };
   const farShade=opt.farTone || (opt.rampFar && stylist ? v=>stylist.darker(v,1) : v=>darken(v,FAR_SHADE));
   const flatMaps=new Map();
   const getFlat=(sh,kind)=>{
@@ -279,7 +325,7 @@ export function bake(P,sheets,f,box,opt={}){
       const hasHair=!!(opt.hair && p.kind==='head' && p.part!=='head');
       const r=Math.hypot(Math.max(jx-x0,x1-jx),Math.max(jy-y0,y1-jy))+1+(p.sway ? 2*Math.max(...p.sway.xs.map(Math.abs)) : 0)+(hasHair ? 4 : 0);
       const id=names.indexOf(cell)+1, mk=markOf(sh,p.kind);
-      if(allowById && !allowById.has(id)) allowById.set(id,getFlat(sh,p.kind).get(cell)||new Set());
+      if(allowById && !allowById.has(id)) allowById.set(id,noShade.has(cell)||(farCell && noShade.has(farCell)) ? new Set() : getFlat(sh,p.kind).get(cell)||new Set());
       if(p.sway && p.sway.i===0 && Number.isFinite(p.rows[0])) tuck=Y+(p.rows[0]-jy)*p.sway.vy/p.sway.seg;
       for(let oy=Math.max(0,Math.floor(Y-r)); oy<Math.min(H,Math.ceil(Y+r)); oy++)
         for(let ox=Math.max(0,Math.floor(X-r)); ox<Math.min(W,Math.ceil(X+r)); ox++){
@@ -308,12 +354,13 @@ export function bake(P,sheets,f,box,opt={}){
           if(!solid(v)){ if(!gpx[o]) gsrc[o]|=m&NOTCH; continue; }
           // nếp gấp của vạt: đậm thêm một tông. Vạt dẹt lại thì có hàng trên sheet bị nhảy qua: hàng nếp nằm giữa hàng này
           // và hàng kế dưới cũng tính, không thì nếp biến mất ở đúng khung vạt gập (sit, khung 2 với chân dài).
-          let fold=false;
-          if(p.sway && p.sway.folds.size){ const nx=Math.max(sy+1,Math.floor(jy+(dy+1)/p.sway.vy*p.sway.seg)); for(let r=sy;r<nx;r++) if(p.sway.folds.has(r)) fold=true; }
+          let fold=0;
+          if(p.sway && foldStyle==='rows'){ if(p.sway.folds.size){ const nx=Math.max(sy+1,Math.floor(jy+(dy+1)/p.sway.vy*p.sway.seg)); for(let r=sy;r<nx;r++) if(p.sway.folds.has(r)) fold=1; } }
+          else if(p.sway && foldStyle!=='none'){ const info=pleatOf(sh,cell); if(info.cloth.has(v)) fold=pleatAt(info,p.sway,P.sheets.body.parts[cell].joint[1],sx,sy,foldStyle,lightVec[0]); }
           // dải dưới của vạt vẽ sau, chồng lên hàng cuối của dải trên khi vạt dẹt: không được xoá hàng nếp vừa tô
           if(p.sway && gfold[o]===id && !fold) continue;
           if(fold) gfold[o]=id;
-          const c0=fold ? tone(v) : v;
+          const c0=fold===1 ? tone(v) : fold===2 ? ridge(v) : v;
           gpx[o]=dark ? farShade(c0) : c0; gwho[o]=id; gsrc[o]=m; any=true;
         }
       if(p.bone && !p.sway){
@@ -358,6 +405,9 @@ export function bake(P,sheets,f,box,opt={}){
       }
     }
     const lined=opt.contactAO && stylist && opt.outline!==false ? new Uint8Array(W*H) : null;   // pixel nhóm này kẻ viền
+    const isNeck=neckId && P.draw_order[g].some(e=>e.part==='neck');
+    const hj=P.draw_order[g].some(e=>e.part==='head') && pose.head, hl=hj && Math.hypot(hj[2]-hj[0],hj[3]-hj[1]);
+    const hx=hj && box.fx+hj[0], hy=hj && box.fy+hj[1], hdx=hj && (hj[2]-hj[0])/hl, hdy=hj && (hj[3]-hj[1])/hl;
     if(opt.outline!==false) for(let y=0;y<H;y++) for(let x=0;x<W;x++){   // viền cả nhóm nằm dưới mọi màu của nhóm
       const i=y*W+x;
       if(gpx[i]) continue;
@@ -365,6 +415,8 @@ export function bake(P,sheets,f,box,opt={}){
       if(tuck!==null && y+0.5<tuck) continue;
       // một miếng vẽ ở hai nhóm (mép trên của vạt nằm dưới thân, phần còn lại nằm trên): không kẻ viền giữa hai phần
       if(who[i] && ((x>0&&gwho[i-1]===who[i])||(x<W-1&&gwho[i+1]===who[i])||(y>0&&gwho[i-W]===who[i])||(y<H-1&&gwho[i+W]===who[i]))) continue;
+      if(isNeck && !((x>0&&gpx[i-1])||(x<W-1&&gpx[i+1]))) continue;       // cổ: chỉ viền hai bên
+      if(hj && out[i] && (who[i]===0||who[i]===neckId||who[i]===chestId) && (x+0.5-hx)*hdx+(y+0.5-hy)*hdy<=HEAD_BELOW) continue;   // mép dưới đầu
       if(sj && out[i] && Math.hypot(x+0.5-sx,y+0.5-sy)<=SHOULDER_GAP) continue;
       if(ua && out[i] && (x+0.5-sx)*ax+(y+0.5-sy)*ay<=0
         && [x>0&&i-1,x<W-1&&i+1,y>0&&i-W,y<H-1&&i+W].every(k=>k===false || !gpx[k] || gwho[k]===ua)) continue;

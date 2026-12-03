@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {frameAt, keyPose, joints, placements, snapPlacements, isDrawn, frameBox, bake, bakeAt, flapPoints, isFlap, blockoutSheet, cellAt, attachPoints, shadeRamp, shadeCell,
-  lintSheet, bakeClips, bakeManifest, sheetFileName, partsOf, clothDarker, foldRows, isFarCell, nearOf, farCellOf, copyNearToFar, OUTLINE, FAR_SHADE, BLOCK_COLORS, oldLayout, upgradeLayer, LIGHTS, SLOT_ZONES} from '../js/puppet.js';
+  gatherLevels, lintSheet, bakeClips, bakeManifest, sheetFileName, partsOf, clothDarker, foldRows, isFarCell, nearOf, farCellOf, copyNearToFar, OUTLINE, FAR_SHADE, BLOCK_COLORS, oldLayout, upgradeLayer, LIGHTS, SLOT_ZONES} from '../js/puppet.js';
 import {GENESIS_FAMILIES, GENESIS_COLORS, GENESIS_TOKENS} from '../js/genesis.js';
 
 const P=JSON.parse(readFileSync(new URL('../data/puppet.json',import.meta.url),'utf8'));
@@ -31,13 +31,11 @@ test('the shipped puppet.json is the genesis.puppet.v1 export with both sheets a
   assert.deepEqual(P.sheets.head.size,[109,73]);                  // đầu 42%, rộng hơn cao (nhân vật buộc tóc)
   assert.deepEqual(P.sheets.body.size,[94,121]);                   // mỗi bên: tay rộng hết bề ngang, hàng đùi + cẳng chân, hàng bàn tay + bàn chân
   assert.deepEqual(P.sheets.body.parts.chest.rect,[31,18,57,70]);
-  // thứ tự vẽ phía gần: chân gần dưới thân (ngực), thân dưới vạt trái
+  // thứ tự vẽ phía gần (anh, 2026-12-03 "đưa vạt áo xuống dưới thân"): chân gần < vạt trái < thân (ngực), vạt vẽ một lần
   const order=P.draw_order.map(g=>g.map(e=>e.part+(e.far?'~':'')).join('+'));
-  assert.ok(order.indexOf('thigh+shin+foot')<order.indexOf('chest') && order.indexOf('chest')<order.lastIndexOf('flap_left'), order.join(' '));
-  // vạt trái vẽ hai lần theo vùng: mép trên (hàng bản lề trở lên) ngay dưới ngực, phần còn lại trên ngực
-  const flap=P.draw_order.flat().filter(e=>e.part==='flap_left').map(e=>e.rows);
-  assert.deepEqual(flap,['top','rest']);
+  assert.ok(order.indexOf('thigh+shin+foot')<order.indexOf('flap_left'), order.join(' '));
   assert.equal(order.indexOf('flap_left'),order.indexOf('chest')-1);
+  assert.deepEqual(P.draw_order.flat().filter(e=>e.part==='flap_left').map(e=>e.rows),[undefined]);
   assert.ok(order.indexOf('flap_right~')<order.indexOf('chest'));
   // không ghép hông (ô Hông còn trên sheet; xương hông vẫn là gốc cho clip, tay nắm). Chiều dài thân lấy từ rig (khung buộc tóc)
   assert.equal(order.indexOf('pelvis'),-1);
@@ -278,7 +276,7 @@ test('a bent flap gets a fold: the row at the bend one tone darker; a flap hangi
   assert.deepEqual([...foldRows([0,1,2,4],10.4,5)],[20]);                  // gập vừa ở khớp thứ hai: một hàng
   let bent=0, straight=0;
   for(const [name,clip] of Object.entries(P.clips)) for(let i=0;i<clip.frames.length;i++){
-    const t=i/clip.fps, px=bakeAt(P,{body},clip,t,box,{outline:false}).px, n=px.filter(v=>v===dark).length;
+    const t=i/clip.fps, px=bakeAt(P,{body},clip,t,box,{outline:false,foldStyle:'rows'}).px, n=px.filter(v=>v===dark).length;
     const pts=flapPoints(P,clip,t).flap_left, xs=pts.map(p=>p[0]-pts[0][0]), rows=foldRows(xs,c.joint[1],seg);
     if(rows.size){ bent++; assert.ok(n>0, name+' '+i+': vạt gập mà không có nếp'); }
     else{ straight++; assert.equal(n,0, name+' '+i+': vạt không gập mà có nếp'); }
@@ -286,7 +284,7 @@ test('a bent flap gets a fold: the row at the bend one tone darker; a flap hangi
   }
   assert.ok(bent>10 && straight>10, bent+' gập, '+straight+' thẳng');
   // trang vẽ đưa hàm tô riêng (bám bảng màu): dùng đúng hàm đó
-  const mark=rgba(1,2,3), custom=bakeAt(P,{body},P.clips.run,2/P.clips.run.fps,box,{outline:false,fold:()=>mark}).px;
+  const mark=rgba(1,2,3), custom=bakeAt(P,{body},P.clips.run,2/P.clips.run.fps,box,{outline:false,foldStyle:'rows',fold:()=>mark}).px;
   assert.ok(custom.includes(mark) && !custom.includes(dark));
 });
 
@@ -771,4 +769,46 @@ test('khâu khớp: dời cả rối theo phần lẻ pixel, miếng con vẫn �
     });
   }
   assert.ok(rel.size>10 && rawMoved>0, 'làm tròn từng miếng riêng thì có lệch: '+rawMoved);
+});
+
+test('anh 2026-12-03: no outline across the neck or under the head, dark cloth shades a small step, shading per part',()=>{
+  const box=frameBox(P), sheets={head:blockoutSheet(P,'head'),body:blockoutSheet(P,'body')}, names=partsOf(P), neck=names.indexOf('neck')+1;
+  // cổ: chỉ cổ thì viền chỉ nằm hai bên, không ở trên / dưới
+  const {px}=bakeAt(P,sheets,P.clips.idle,0,box,{only:'neck'}), W=box.w;
+  const lined=i=>px[i]===OUTLINE;
+  for(let i=0;i<px.length;i++) if(lined(i)) assert.ok(px[i-1]&&!lined(i-1) || px[i+1]&&!lined(i+1), 'viền cổ trên / dưới ở '+(i%W)+','+Math.floor(i/W));
+  // đầu: dưới gốc xương đầu, pixel đầu sát pixel ngực không có viền chen giữa
+  const r=bakeAt(P,sheets,P.clips.idle,0,box,{}), hj=joints(P,frameAt(P.clips.idle,0)).head, hy=box.fy+hj[1];
+  const chest=names.indexOf('chest')+1, head=names.indexOf('head')+1;
+  let touch=0;
+  for(let y=Math.floor(hy)-3;y<box.h-1;y++) for(let x=0;x<W;x++) if(r.who[y*W+x]===head && [chest,neck].includes(r.who[(y+1)*W+x])) touch++;
+  assert.ok(touch>0, 'mép dưới đầu vẫn có viền');
+  // màu tối: bóng không phải màu viền, sáng không nhảy quá 30 độ sáng
+  const sty=createPaletteStylist(GENESIS_COLORS,GENESIS_TOKENS), L=v=>0.299*(v&255)+0.587*((v>>8)&255)+0.114*((v>>16)&255);
+  for(const h of ['#3b2c3e','#423d52','#332637']){ const v=hex(h), d=sty.darker(v,1), l=sty.lighter(v,1);
+    assert.notEqual(d,sty.outlineInt,h); assert.ok(L(d)<L(v) && L(l)>L(v) && L(l)-L(v)<=30, h); }
+  // tắt bóng một miếng: miếng đó y như khi không có bóng động
+  const opt={stylist:sty,dynamicLight:[-1,-1],outline:false}, cut=(o)=>bakeAt(P,sheets,P.clips.idle,0,box,o);
+  const lit=cut(opt), off=cut({...opt,noShade:['chest']}), flat=cut({...opt,dynamicLight:null});
+  let changed=0;
+  for(let i=0;i<lit.px.length;i++) if(off.who[i]===chest){ assert.equal(off.px[i],flat.px[i]); if(lit.px[i]!==flat.px[i]) changed++; }
+  assert.ok(changed>0, 'ngực vốn có bóng động');
+  // chi xa mượn nét ô gần: tắt bóng 'far_thigh' thì đùi xa phẳng, đùi gần vẫn có bóng
+  const only=(o,part)=>cut({...o,only:part}).px, same=(a,b)=>a.every((v,i)=>v===b[i]);
+  assert.ok(same(only({...opt,noShade:['far_thigh']},'far_thigh'),only({...opt,dynamicLight:null},'far_thigh')));
+  assert.ok(!same(only({...opt,noShade:['far_thigh']},'thigh'),only({...opt,dynamicLight:null},'thigh')), 'đùi gần vẫn có bóng');
+});
+
+test('anh 2026-12-03: flap folds run down the grain (grain lines always, gather lines when the cloth bunches)',()=>{
+  const s=5;
+  assert.deepEqual(gatherLevels([0,0,0,0],[s,s,s],s),[0,0,0]);                 // buông thẳng: không dồn
+  assert.deepEqual(gatherLevels([0,0,0,0],[s,s*0.6,0],s),[0,1,2]);             // càng dẹt càng dồn
+  const box=frameBox(P), body=blank('body'), c=P.sheets.body.parts.flap_left, cloth=hex('#806f95');
+  fillCell(body,c.rect,cloth);
+  const dark=clothDarker(cloth), shot=o=>bakeAt(P,{body},P.clips.idle,0,box,{outline:false,only:'flap_left',...o}).px;
+  const W=box.w, g=shot({foldStyle:'grain'}), cols=new Map();
+  g.forEach((v,i)=>{ if(v===dark){ const x=i%W; cols.set(x,(cols.get(x)||0)+1); } });
+  assert.ok(cols.size>=1 && cols.size<=4 && Math.max(...cols.values())>=3, 'nếp dọc: '+JSON.stringify([...cols]));
+  assert.ok(!shot({foldStyle:'gather'}).includes(dark), 'vạt buông thẳng thì không có nếp dồn');
+  assert.ok(!shot({foldStyle:'none'}).includes(dark));
 });

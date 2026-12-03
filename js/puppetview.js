@@ -24,14 +24,15 @@ import { handles, handleAt, dragHandle, ankles, diffFrame, applyPoses, stalePose
 
 let P=null, box=null, block=null;                 // dữ liệu rối, khổ khung, sheet khối mẫu
 const rig={clip:'run', t:0, playing:true, part:null, ghost:false, fill:true, only:false, pip:true, pipZoom:0,
-  lock:true, light:'↖', shadeSee:false, autoOutline:true, hidden:[],
+  lock:true, light:'↖', shadeSee:false, autoOutline:true, hidden:[], noShade:[], foldStyle:'both',
   rotSprite:true, smoothMotion:true, shaderArt:true, subframes:false};   // subframes tắt sẵn: bộ đóng gói của game đòi đúng số khung của rig   // hidden: chỉ cho phần xem · autoOutline + 3 nâng cấp: cả xem lẫn xuất
 const guideOn={shapes:true, cells:true, joints:true, anchors:true};
 const GUIDE_NAMES={shapes:'Khối mờ (dáng mẫu)', cells:'Khung ô + tên miếng', joints:'Khớp: đỏ = điểm xoay, xanh = chỗ gắn miếng sau', anchors:'Mốc đầu + vùng tóc/phụ kiện'};
 try{ Object.assign(rig, JSON.parse(localStorage.getItem('lo-pixel-rig')||'{}'), {playing:true, shadeSee:false, t:0}); }catch(_){}
 if(!Array.isArray(rig.hidden)) rig.hidden=[];
-const remember=()=>{ try{ const {clip,ghost,fill,pip,pipZoom,lock,light,autoOutline,hidden,rotSprite,smoothMotion,shaderArt,subframes}=rig;
-  localStorage.setItem('lo-pixel-rig',JSON.stringify({clip,ghost,fill,pip,pipZoom,lock,light,autoOutline,hidden,rotSprite,smoothMotion,shaderArt,subframes})); }catch(_){} };
+if(!Array.isArray(rig.noShade)) rig.noShade=[];
+const remember=()=>{ try{ const {clip,ghost,fill,pip,pipZoom,lock,light,autoOutline,hidden,noShade,foldStyle,rotSprite,smoothMotion,shaderArt,subframes}=rig;
+  localStorage.setItem('lo-pixel-rig',JSON.stringify({clip,ghost,fill,pip,pipZoom,lock,light,autoOutline,hidden,noShade,foldStyle,rotSprite,smoothMotion,shaderArt,subframes})); }catch(_){} };
 
 /* ---------------- sheet đang vẽ ---------------- */
 const isSheet=()=>P && (doc.puppet==='head'||doc.puppet==='body') &&
@@ -120,10 +121,12 @@ function bakeOpts(extra={}){
     stylist:useArt ? activeStylist() : null,
     rampFar:useArt,
     dynamicLight:useArt ? lvec : null,
+    noShade:rig.noShade,
     contactAO:useArt,
     selOut:useArt,
     lightVec:lvec,
-    fold:foldTone,
+    fold:useArt ? null : foldTone,                 // bóng động bật: nếp dùng bậc tối của stylist như mọi bóng khác
+    foldStyle:rig.foldStyle,
     ...extra
   };
 }
@@ -242,44 +245,57 @@ const SHOW_SHORT={
   flap_left:'Vạt trái', flap_back:'Vạt sau', flap_right:'Vạt phải'
 };
 
+// hai lưới miếng theo dáng T: ẩn / hiện (chỉ khi xem) và bật / tắt đổ bóng động từng miếng (cả khi xuất)
+const SHOW_LISTS=[
+  {el:'#rigShow', key:'hidden', label:'#rigShowLabel', all:'#rigShowAll', verb:['Hiện ','Ẩn '],
+    text:n=>n ? 'Ẩn / hiện · '+n+' miếng đang ẩn' : 'Ẩn / hiện theo dáng T'},
+  {el:'#rigShade', key:'noShade', label:'#rigShadeLabel', all:'#rigShadeAll', verb:['Bật bóng ','Tắt bóng '],
+    text:n=>n ? 'Đổ bóng · '+n+' miếng đã tắt' : 'Đổ bóng động theo miếng'},
+];
 function updateShow(){
-  for(const button of $('#rigShow').querySelectorAll('button')){
-    const off=rig.hidden.includes(button.dataset.part);
-    button.setAttribute('aria-pressed',String(!off));
-    button.title=(off?'Hiện ':'Ẩn ')+button.getAttribute('aria-label');
+  for(const L of SHOW_LISTS){
+    for(const button of $(L.el).querySelectorAll('button')){
+      const off=rig[L.key].includes(button.dataset.part);
+      button.setAttribute('aria-pressed',String(!off));
+      button.title=(off?L.verb[0]:L.verb[1])+button.getAttribute('aria-label');
+    }
+    $(L.label).textContent=L.text(rig[L.key].length);
+    $(L.all).disabled=!rig[L.key].length;
   }
-  $('#rigShowLabel').textContent=rig.hidden.length ? 'Ẩn / hiện · '+rig.hidden.length+' miếng đang ẩn' : 'Ẩn / hiện theo dáng T';
-  $('#rigShowAll').disabled=!rig.hidden.length;
 }
 
 function paintShow(){
   if(!P) return;
-  const el=$('#rigShow'), parts=partsOf(P).filter(part=>isDrawn(P,part)), placed=new Set();
-  rig.hidden=rig.hidden.filter(part=>parts.includes(part));
-  el.replaceChildren();
-  const add=(part,row,column,span)=>{
-    const button=document.createElement('button');
-    button.type='button';
-    button.className='rig-show-part';
-    button.dataset.part=part;
-    button.textContent=SHOW_SHORT[part] || PART_VI[part] || part;
-    button.setAttribute('aria-label',PART_VI[part] || part);
-    if(row){
-      button.style.gridRow=row;
-      button.style.gridColumn=column+' / span '+span;
+  const parts=partsOf(P).filter(part=>isDrawn(P,part));
+  for(const L of SHOW_LISTS){
+    const el=$(L.el), placed=new Set();
+    rig[L.key]=rig[L.key].filter(part=>parts.includes(part));
+    el.replaceChildren();
+    const add=(part,row,column,span)=>{
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='rig-show-part';
+      button.dataset.part=part;
+      button.textContent=SHOW_SHORT[part] || PART_VI[part] || part;
+      button.setAttribute('aria-label',PART_VI[part] || part);
+      if(row){
+        button.style.gridRow=row;
+        button.style.gridColumn=column+' / span '+span;
+      }
+      button.addEventListener('click',()=>{
+        const list=rig[L.key];
+        rig[L.key]=list.includes(part) ? list.filter(item=>item!==part) : [...list,part];
+        remember(); updateShow(); schedule();
+      });
+      el.append(button);
+    };
+    for(const [part,row,column,span] of SHOW_POSE){
+      if(!parts.includes(part)) continue;
+      add(part,row,column,span);
+      placed.add(part);
     }
-    button.addEventListener('click',()=>{
-      rig.hidden=rig.hidden.includes(part) ? rig.hidden.filter(item=>item!==part) : [...rig.hidden,part];
-      remember(); updateShow(); schedule();
-    });
-    el.append(button);
-  };
-  for(const [part,row,column,span] of SHOW_POSE){
-    if(!parts.includes(part)) continue;
-    add(part,row,column,span);
-    placed.add(part);
+    for(const part of parts) if(!placed.has(part)) add(part);
   }
-  for(const part of parts) if(!placed.has(part)) add(part);
   updateShow();
 }
 
@@ -957,6 +973,9 @@ export function bindPuppet(){
     cmpBtn.addEventListener('blur',()=>setCmp(false));
   }
   $('#rigShowAll').addEventListener('click',()=>{ rig.hidden=[]; remember(); updateShow(); schedule(); });
+  $('#rigFold').value=rig.foldStyle;
+  $('#rigFold').addEventListener('change',e=>{ rig.foldStyle=e.target.value; remember(); schedule(); });
+  $('#rigShadeAll').addEventListener('click',()=>{ rig.noShade=[]; remember(); updateShow(); schedule(); });
   toggleBtn('#rigLock','lock',()=>{ if(!rig.lock && isSheet()){ view.sel=null; render(); } else if(rig.part && isSheet()){ view.sel=cellRect(rig.part); render(); } });
   $('#rigPipHide').addEventListener('click',()=>{ rig.pip=false; remember(); $('#rigPipBtn').classList.remove('on'); $('#rigPipBtn').setAttribute('aria-pressed','false'); schedule(); });
   $('#rigPipZoom').addEventListener('click',()=>{ const z=rig.pipZoom||2; rig.pipZoom=z%3+1; remember(); schedule(); });
