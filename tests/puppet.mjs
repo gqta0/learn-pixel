@@ -26,7 +26,7 @@ const REF=[
   {"clip":"fly","t":1.5,"joints":{"pelvis":[0.484,-25.3705,1.063889,-28.919436],"head":[1.444653,-41.004199,1.163497,-54.539279],"near_hand":[-3.673692,-26.48228,-0.737105,-25.256889],"far_hand":[2.054131,-25.22798,-0.649774,-25.151036],"near_shin":[-5.353391,-17.513329,-10.930779,-9.416356],"far_foot":[-3.607382,-7.136373,-0.890132,-3.38264]}},
 ];
 
-test('the shipped puppet.json is the genesis.puppet.v1 export with both sheets and 14 clips',()=>{
+test('the shipped puppet.json is the genesis.puppet.v1 export with both sheets and 33 clips',()=>{
   assert.equal(P.format,'genesis.puppet.v1');
   assert.deepEqual(P.sheets.head.size,[109,73]);                  // đầu 42%, rộng hơn cao (nhân vật buộc tóc)
   assert.deepEqual(P.sheets.body.size,[94,121]);                   // mỗi bên: tay rộng hết bề ngang, hàng đùi + cẳng chân, hàng bàn tay + bàn chân
@@ -43,7 +43,7 @@ test('the shipped puppet.json is the genesis.puppet.v1 export with both sheets a
   // bố cục có nghĩa: tay, chân gần ở bên trái thân, ô xa ở bên phải, đối xứng qua cột giữa
   const S=P.sheets.body.parts;
   for(const [far,near] of Object.entries(P.far_parts)) assert.ok(S[near].rect[2]<=S.chest.rect[0] && S[far].rect[0]>=S.chest.rect[2], far);              // ô ngực cao tới gần mắt cá: vẽ được áo dài
-  assert.equal(Object.keys(P.clips).length,14);
+  assert.equal(Object.keys(P.clips).length,33);         // 14 + 19 blockout clips asked for on 2026-12-04 (walk ... hammer)
   assert.equal(P.bones.length,15);
 });
 
@@ -200,7 +200,7 @@ test('export bakes one row per clip, named the way the game reads sheets',()=>{
   const body=blank('body');
   fillCell(body,P.sheets.body.parts.thigh.rect,rgba(200,40,40));
   const box=frameBox(P), baked=bakeClips(P,{body},box);
-  assert.equal(baked.length,14);
+  assert.equal(baked.length,33);
   const run=baked.find(b=>b.clip==='run');
   assert.equal(run.file,'run_'+box.w+'x'+box.h+'_8f.png');
   assert.equal(run.file,sheetFileName('run',box,8));
