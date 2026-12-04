@@ -336,7 +336,23 @@ export function bakeManifest(P, box, baked, names = {}, opt = {}) {
     outline: opt.outline === false ? null : (opt.selOut ? 'selective' : OUTLINE_HEX),
     subframes: baked[0]?.sub || 1,
     ...(opt.outfit && opt.outfit !== 'none' ? { outfit: opt.outfit } : {}),
-    note: 'feet: điểm chân trong khung (pixel, gốc trên-trái, y là mặt đất). Mỗi file một clip, một hàng khung.',
-    clips: Object.fromEntries(baked.map(b => [b.clip, { file: b.file, frames: b.n, fps: b.fps, loop: b.loop }])),
+    note: 'feet: điểm chân trong khung (pixel, gốc trên-trái, y là mặt đất). Mỗi file một clip, một hàng khung. '
+      + 'grip: mỗi khung [x, y, góc] của tay gần (tay cầm kiếm): giữa xương bàn tay, cùng gốc với feet, góc độ (0 = phải, 90 = xuống).',
+    clips: Object.fromEntries(baked.map(b => {
+      // what the rig says besides the poses (marks, step, rise, climb), and where the sword hand is on each frame: the
+      // game draws the sword as a layer of its own (session "Tích hợp animation nhân vật", 2026-12-04)
+      const { fps, loop, frames, ...extra } = P.clips[b.clip] || {};
+      return [b.clip, { file: b.file, frames: b.n, fps: b.fps, loop: b.loop, ...extra, grip: gripOf(P, P.clips[b.clip], b.n, b.fps, box) }];
+    })),
   };
+}
+
+/** [x, y, angle] per baked frame: the middle of the near hand's bone in frame pixels, and the way it points. */
+export function gripOf(P, clip, n, fps, box) {
+  if (!clip) return [];
+  const r = v => Math.round(v * 10) / 10;
+  return Array.from({ length: n }, (_, i) => {
+    const [ax, ay, bx, by] = joints(P, frameAt(clip, i / fps)).near_hand;
+    return [r((ax + bx) / 2 + box.fx), r((ay + by) / 2 + box.fy), r(Math.atan2(by - ay, bx - ax) * 180 / Math.PI)];
+  });
 }

@@ -209,6 +209,15 @@ test('export bakes one row per clip, named the way the game reads sheets',()=>{
   assert.deepEqual(m.feet,{x:box.fx,y:box.fy});
   assert.equal(m.height,P.height); assert.equal(m.height,64);
   assert.equal(m.clips.skill_02.frames,18);
+  // marks and travel come through from the rig; the sword hand's place on every frame, on the near hand's bone
+  assert.deepEqual(m.clips.slash_combo.marks,P.clips.slash_combo.marks);
+  assert.equal(m.clips.walk.step,P.clips.walk.step);
+  assert.equal(m.clips.run.grip.length,8);
+  for(const [name,c] of Object.entries(m.clips)) c.grip.forEach(([x,y,a],i)=>{
+    const [ax,ay,bx,by]=joints(P,frameAt(P.clips[name],i/c.fps)).near_hand;
+    assert.ok(Math.abs(x-box.fx-(ax+bx)/2)<=0.05 && Math.abs(y-box.fy-(ay+by)/2)<=0.05 && x>=0 && x<box.w && y>=0 && y<box.h, name+' '+i);
+    assert.ok(a>=-180 && a<=180);
+  });
 });
 
 /* tools/flaps.py points(clip, t) chạy trên data/puppet.json: B.BONES = puppet["bones"], hằng số REST/SHORT/LAG/
