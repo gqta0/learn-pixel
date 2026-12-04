@@ -74,10 +74,33 @@ for(const {name,ramps,accents} of V4_GROUPS){
   for(const ramp of ramps){
     ramp.colors.forEach((color,index)=>{
       V4_TOKENS[color] ??= {group:name,token:ramp.name,desc:'Bậc '+(index+1)};
-      V4_SHADE_TOKENS[color] ??= {...V4_TOKENS[color],group:ramp.name};
+      V4_SHADE_TOKENS[color] ??= {...V4_TOKENS[color],group:ramp.name,profile:ramp.profile,ramp:ramp.colors,step:index};
     });
   }
   // Màu lẻ trùng mã với một bậc của dải (Vàng oxy hóa, Ánh đồng) thì giữ tên dải.
   for(const accent of accents) V4_TOKENS[accent.color] ??= {group:name,token:accent.name,desc:'Màu lẻ'};
 }
 for(const color of V4_COMMON) V4_TOKENS[color]={group:'Dùng chung',token:'Dùng chung',desc:color};
+
+// Dải đổ bóng đã duyệt trong nội bộ V4_COLORS cho các màu dùng chung & màu điểm nhấn chưa nằm trong V4_RAMPS:
+// chặn tình trạng màu lẻ / trắng ngà rơi sang dải HSL tạm rồi bị hút thẳng vào #ffffff.
+const V4_EXTRA_SHADE = [
+  {group:'Vải trắng ngà', profile:'matte', colors:['#6f625b','#857870','#cdc1b5','#f1edf2','#ffffff']},
+  {group:'Mực viền',      profile:'matte', colors:['#251c24','#332637','#3b2c3e','#68576b','#9d8e9f']},
+  {group:'Điểm nhấn · Vải đỏ bụi',     profile:'matte',  colors:['#643730','#804a40','#a1514a','#b97b6e','#d9a599']},
+  {group:'Điểm nhấn · Vải tím tro',    profile:'matte',  colors:['#2f2c48','#5e5572','#9886a7','#c6b0b4','#dac7c9']},
+  {group:'Điểm nhấn · Rêu sáng',       profile:'plant',  colors:['#335018','#5b722d','#7f8c45','#a4ad62','#cec88e']},
+  {group:'Điểm nhấn · Gỗ hun',         profile:'wood',   colors:['#4c3427','#5f524b','#6f625b','#857870','#a3978f']},
+  {group:'Điểm nhấn · Đất nung cam',   profile:'wood',   colors:['#693100','#965512','#d1732e','#e6ac55','#f4d395']},
+  {group:'Điểm nhấn · Đá lam đậm',     profile:'matte',  colors:['#32462f','#3d5b5e','#4f7277','#6d8f96','#8baab2']},
+  {group:'Điểm nhấn · Băng lam sáng',  profile:'glass',  colors:['#3d72ca','#5b98e6','#86bdf6','#bfe0f8','#d0e8fd']},
+  {group:'Điểm nhấn · Tinh thể bạc hà',profile:'glass',  colors:['#008978','#28b093','#7bcdb0','#d2edde','#e6fff4']},
+  {group:'Điểm nhấn · Ma lực tím hồng',profile:'energy', colors:['#4c00a5','#681ab7','#c955e7','#ba87ee','#f4e6fc']},
+  {group:'Điểm nhấn · Tia lửa vàng',   profile:'energy', colors:['#834800','#c77b00','#ffa600','#ffd900','#f8f3e5']},
+];
+for(const extra of V4_EXTRA_SHADE){
+  extra.colors.forEach((color,index)=>{
+    V4_SHADE_TOKENS[color] ??= {...(V4_TOKENS[color]||{token:extra.group,desc:'Bậc '+(index+1)}),
+      group:extra.group,profile:extra.profile,ramp:extra.colors,step:index};
+  });
+}

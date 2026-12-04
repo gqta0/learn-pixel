@@ -8,7 +8,7 @@ import { groupColorTones, parsePaletteText } from './palgroups.js';
 import { GENESIS_NAME, GENESIS_COLORS, GENESIS_PALETTES, GENESIS_TOKENS } from './genesis.js';
 export { GENESIS_NAME } from './genesis.js';
 import { V4_NAME, V4_COLORS, V4_TOKENS, V4_GROUPS, V4_RAMPS, V4_COMMON, V4_ACCENTS, V4_SHADE_TOKENS } from './genesis-v4.js';
-import { MATERIAL_RAMP_PRESETS, materialRampDefault, buildMaterialRamp } from './material-ramp.js';
+import { MATERIAL_RAMP_PRESETS, materialRampDefault, buildMaterialRamp, stepPixelOnRamp } from './material-ramp.js';
 import { COLOR_TOKENS, MASTER_NAME, MASTER_COLORS } from './masterpal.js';
 export { COLOR_TOKENS, MASTER_NAME, MASTER_COLORS } from './masterpal.js';
 /* MASTER_NAME, MASTER_COLORS và COLOR_TOKENS nay nằm ở masterpal.js (dữ liệu thuần); xuất lại ở đây để mọi nơi import cũ vẫn chạy. */
@@ -484,17 +484,10 @@ function renderRamp(colors){
     box.appendChild(b);
   });
 }
-/* --- Tô khối theo dải (kiểu shading ink của Aseprite) --- */
+/* --- Tô khối theo dải (kiểu shading ink của Aseprite, tự nhận diện dải vật liệu riêng của từng pixel) --- */
 export function shadeStep(v, dir){
-  if(((v>>>24)&255)===0 || rampCols.length<2) return v;      // ô trống thì bỏ qua
-  const cr=v&255, cg=(v>>8)&255, cb=(v>>16)&255;
-  let bi=0, bd=Infinity;
-  rampCols.forEach((hex,i)=>{
-    const c=hexToInt(hex);
-    const d=(cr-(c&255))**2 + (cg-((c>>8)&255))**2 + (cb-((c>>16)&255))**2;
-    if(d<bd){ bd=d; bi=i; }
-  });
-  return hexToInt(rampCols[Math.max(0,Math.min(rampCols.length-1, bi+dir))], (v>>>24)&255);
+  if(((v>>>24)&255)===0) return v;                            // ô trống thì bỏ qua
+  return stepPixelOnRamp(v, dir, rampCols, palette, shadingTokens());
 }
 
 /* mở popover chọn màu nhanh ngay tại nút màu hoặc thanh công cụ nhanh */

@@ -487,7 +487,7 @@
         </div>
       </div>
       <div class="pane" id="pRig">
-        <div class="block">
+        <div class="block" data-rig-section="setup">
           <p class="eyebrow">1 · Dựng khung</p>
           <p class="kbd" style="margin:0 0 7px">Mỗi nhân vật hai tấm: <b>Đầu</b> (sọ, mặt, tóc, phụ kiện — riêng từng người) và <b>Thân</b> (một bộ cho cả môn phái).
             Vẽ ở cỡ game, màu phẳng, <b>không viền</b> — máy tự viền 1 px sau khi ghép. Chỉ vẽ một tay, một chân; phía xa dùng lại, tối đi.</p>
@@ -498,7 +498,7 @@
           <p class="kbd" id="rigInfo" style="margin:7px 0 0">Đang nạp khung xương…</p>
         </div>
 
-        <div class="block">
+        <div class="block" data-rig-section="preview">
           <p class="eyebrow">2 · Xem rối</p>
           <div class="rig-stage">
             <canvas id="rigSmall" title="Cỡ thật ×1 và ×2"></canvas>
@@ -523,17 +523,19 @@
             <button class="btn tiny primary" id="rigPoseBtn" aria-pressed="false" title="Sửa dáng từng khung bằng cách kéo tay, chân, hông ngay trên rối">✋ Chỉnh dáng</button>
             <span class="kbd grow" id="rigPoseInfo"></span>
           </div>
-          <div class="row">
+          <div class="row" data-rig-source="head">
             <label class="mini">Đầu</label><select id="rigSrcHead" class="grow" aria-label="Bản vẽ đầu"></select>
           </div>
-          <div class="row">
+          <div class="row" data-rig-source="body">
             <label class="mini">Thân</label><select id="rigSrcBody" class="grow" aria-label="Bản vẽ thân"></select>
           </div>
-          <div class="row rig-wrap" style="margin-top:6px">
-            <button class="btn tiny" id="rigCharSave" title="Lưu sheet Đầu và sheet Thân đang ghép thành một file .json — chuyển máy, gửi bạn, cất dự phòng">⬇ Lưu nhân vật (.json)</button>
-            <label class="btn tiny filelabel" style="display:inline-flex" title="Mở file nhân vật: hai sheet vào thư viện 📁 thành bản mới, rối ghép luôn nhân vật đó">📂 Mở nhân vật (.json)<input type="file" id="rigCharOpen" accept=".json,application/json"></label>
+          <div data-rig-section="char-files">
+            <div class="row rig-wrap" style="margin-top:6px">
+              <button class="btn tiny" id="rigCharSave" title="Lưu sheet Đầu và sheet Thân đang ghép thành một file .json — chuyển máy, gửi bạn, cất dự phòng">⬇ Lưu nhân vật (.json)</button>
+              <label class="btn tiny filelabel" style="display:inline-flex" title="Mở file nhân vật: hai sheet vào thư viện 📁 thành bản mới, rối ghép luôn nhân vật đó">📂 Mở nhân vật (.json)<input type="file" id="rigCharOpen" accept=".json,application/json"></label>
+            </div>
+            <p class="kbd" id="rigCharNote" style="margin:4px 0 0"></p>
           </div>
-          <p class="kbd" id="rigCharNote" style="margin:4px 0 0"></p>
           <div class="row rig-wrap" style="margin-top:6px">
             <button class="btn tiny" id="rigGhost" aria-pressed="false" title="Chồng mờ khối mẫu để so khối, so dáng">◌ Bóng khối</button>
             <button class="btn tiny on" id="rigFill" aria-pressed="true" title="Ô chưa vẽ thì tạm hiện khối mẫu, để vẫn thấy cả người">▦ Ô trống: khối mẫu</button>
@@ -545,7 +547,7 @@
           <div class="row rig-wrap">
             <button class="btn tiny on" id="rigRotSprite" type="button" aria-pressed="true" title="1. Xoay kiểu RotSprite (Scale2x ×8 bảo toàn bảng màu) + khâu khớp phân cấp &amp; cầu bù khớp tròn ở khuỷu/gối">✦ RotSprite &amp; khâu khớp</button>
             <button class="btn tiny on" id="rigSmooth" type="button" aria-pressed="true" title="2. Nội suy đường cong Monotone Hermite, chạy khung trung gian mượt, vật lý quán tính tóc/phụ kiện &amp; vệt đòn đánh">〰 Mượt &amp; tóc bay</button>
-            <button class="btn tiny on" id="rigShader" type="button" aria-pressed="true" title="3. Đổ bóng động theo hướng sáng thế giới sau khi xoay, bóng tiếp xúc 1 px (AO), chi xa lùi dải màu &amp; viền chọn lọc (Sel-Out)">◐ Bóng động &amp; Sel-Out</button>
+            <button class="btn tiny on" id="rigShader" type="button" aria-pressed="true" title="3. Đổ bóng hậu kỳ G-Buffer 2D có xét che khuất liên bộ phận, bóng tiếp xúc 1 px (AO), chi xa lùi dải màu &amp; viền chọn lọc (Sel-Out)">◐ Bóng G-Buffer &amp; Sel-Out</button>
             <button class="btn tiny" id="rigCompare" type="button" title="Nhấn giữ để tạm thời xem thuật toán gốc ban đầu, thả ra để về bản nâng cấp">⇄ Giữ so bản gốc</button>
           </div>
           <div class="row" style="margin-top:8px">
@@ -558,29 +560,38 @@
               <option value="none">Không nếp</option>
             </select>
           </div>
+          <div class="row rig-wrap" style="margin-top:8px">
+            <label class="mini" for="rigOutfit">Màu môn phái</label>
+            <select id="rigOutfit" class="grow" title="Đổi nhanh bộ dải màu vải, đai và điểm nhấn cho cả rối xem lẫn file xuất (giữ nguyên màu da và tóc)">
+              <option value="none">Theo bản vẽ gốc</option>
+            </select>
+            <button class="btn tiny" id="rigOutfitCommit" type="button" title="Ghi luôn bộ màu trang phục đang chọn vào lớp đang vẽ (Ctrl+Z để hoàn tác)">Áp vào sheet</button>
+          </div>
           <div class="row" style="margin-top:8px">
             <p class="mini grow" id="rigShadeLabel" style="margin:0">Đổ bóng động theo miếng</p>
             <button class="btn tiny" id="rigShadeAll" title="Bật lại đổ bóng cho mọi miếng">Bật hết</button>
           </div>
           <div class="rig-show-sides"><span>Phía gần</span><span>Phía xa</span></div>
-          <div class="rig-show" id="rigShade" role="group" aria-labelledby="rigShadeLabel"></div>
-          <p class="kbd" style="margin:5px 0 0">Ẩn miếng chỉ áp dụng khi xem. Viền tự động, ba nhóm thuật toán và bật / tắt bóng từng miếng áp dụng cả khi xuất.</p>
+          <div class="rig-show" id="rigShadeGrid" role="group" aria-labelledby="rigShadeLabel"></div>
+          <p class="kbd" data-rig-role="preview-note" style="margin:5px 0 0">Ẩn miếng chỉ áp dụng khi xem. Viền tự động, màu môn phái, ba nhóm thuật toán và bật / tắt bóng từng miếng áp dụng cả khi xuất.</p>
         </div>
 
-        <div class="block">
+        <div class="block" data-rig-section="parts">
           <p class="eyebrow">3 · Miếng đang vẽ</p>
           <div class="rig-parts" id="rigParts"></div>
           <div class="row rig-wrap" style="margin-top:7px">
             <button class="btn tiny on" id="rigLock" aria-pressed="true" title="Nét bắt đầu ở ô nào chỉ vẽ trong ô đó — không lem sang miếng bên cạnh">🔒 Khoá trong ô</button>
             <button class="btn tiny" id="rigFocus" title="Phóng canvas tới ô của miếng đang chọn">🔍 Tới ô</button>
           </div>
-          <p class="mini" style="margin:9px 0 4px">Ánh sáng chiếu từ</p>
-          <div class="rig-light" id="rigLight"></div>
-          <div class="row rig-wrap" style="margin-top:7px">
-            <button class="btn tiny" id="rigShadeSee" aria-pressed="false" title="Xem thử bóng và chỗ sáng trên miếng đang chọn, chưa ghi vào tranh">👁 Xem thử bóng</button>
-            <button class="btn tiny primary" id="rigShade" title="Tô bóng phía khuất sáng và một viền sáng phía có sáng, bằng hai bậc kề màu nền trong bảng màu. Sửa tay tiếp được, Ctrl+Z để bỏ">◐ Đổ bóng miếng này</button>
+          <div data-rig-section="shade-tools">
+            <p class="mini" style="margin:9px 0 4px">Ánh sáng chiếu từ</p>
+            <div class="rig-light" id="rigLight"></div>
+            <div class="row rig-wrap" style="margin-top:7px">
+              <button class="btn tiny" id="rigShadeSee" aria-pressed="false" title="Xem thử bóng và chỗ sáng trên miếng đang chọn, chưa ghi vào tranh">👁 Xem thử bóng</button>
+              <button class="btn tiny primary" id="rigShade" title="Tô bóng phía khuất sáng và một viền sáng phía có sáng, bằng hai bậc kề màu nền trong bảng màu. Sửa tay tiếp được, Ctrl+Z để bỏ">◐ Đổ bóng miếng này</button>
+            </div>
+            <p class="kbd" id="rigShadeInfo" style="margin:6px 0 0"></p>
           </div>
-          <p class="kbd" id="rigShadeInfo" style="margin:6px 0 0"></p>
           <p class="mini" style="margin:9px 0 4px">Tay, chân phía xa</p>
           <p class="kbd" style="margin:0 0 6px">Ô xa để trống thì phía xa dùng nét phía gần, tối đi. Muốn phía xa khác (tay áo, giày…) thì chép sang rồi sửa chỗ khác.</p>
           <div class="row rig-wrap">
@@ -589,18 +600,18 @@
           </div>
         </div>
 
-        <div class="block">
+        <div class="block" data-rig-section="guides">
           <p class="eyebrow">Hướng dẫn trên sheet 🔒</p>
           <p class="kbd" style="margin:0 0 6px">Chỉ hiện trên màn hình, khoá sẵn, không bao giờ vào file xuất.</p>
           <div class="layers" id="rigGuides"></div>
         </div>
 
-        <div class="block">
+        <div class="block" data-rig-section="lint">
           <p class="eyebrow">Soi miếng</p>
           <div id="rigLint"><p class="kbd">Dựng hoặc mở một sheet Đầu/Thân để soi.</p></div>
         </div>
 
-        <div class="block">
+        <div class="block" data-rig-section="bundle">
           <p class="eyebrow">4 · Xuất cho game</p>
           <p class="kbd" style="margin:0 0 7px">Mọi động tác, mỗi động tác một sheet một hàng (<code id="rigExample">run_…_8f.png</code>…) và <code>puppet_bake.json</code> (khổ khung, điểm chân, fps), gói trong một ZIP.</p>
           <div class="row rig-wrap" style="margin-bottom:7px">

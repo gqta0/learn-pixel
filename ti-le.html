@@ -66,6 +66,8 @@ canvas{display:block;image-rendering:pixelated;max-width:100%}
       <label>Khung <input type="range" id="frame" min="0" max="0" value="0" style="width:120px"></label>
       <label>Phóng <select id="zoom"><option>3</option><option selected>4</option><option>5</option><option>6</option></select></label>
       <label><input type="checkbox" id="outline" checked> Viền</label>
+      <label><input type="checkbox" id="smoothArt" checked> RotSprite + Bóng G-Buffer</label>
+      <label>Môn phái <select id="outfit"><option value="none">Gốc</option></select></label>
       <label><input type="checkbox" id="ghost"> Chồng bản gốc mờ</label>
     </div>
     <div class="stage"><canvas id="cv"></canvas></div>
@@ -75,7 +77,8 @@ canvas{display:block;image-rendering:pixelated;max-width:100%}
   </section>
 </main>
 <script type="module">
-import {bakeAt, blockoutSheet, oldLayout, upgradeLayer} from './js/puppet.js';
+import {bakeAt, blockoutSheet, oldLayout, upgradeLayer, createPaletteStylist, OUTFIT_PRESETS} from './js/puppet.js';
+import {V4_COLORS, V4_SHADE_TOKENS} from './js/genesis-v4.js';
 import {decodeDrawing} from './js/project-data.js';
 import {parseCharacter} from './js/charfile.js';
 import {scaleRig, noScale, GROUPS} from './js/buildlab.js';
@@ -130,9 +133,28 @@ syncInputs();
 
 /* ---- dựng và vẽ ---- */
 let R=null, cache=new Map(), cache0=new Map(), playing=true, t0=performance.now(), frame=0;
-const clipSel=$('#clip');
+const stylist=createPaletteStylist(V4_COLORS,V4_SHADE_TOKENS);
+const clipSel=$('#clip'), outfitSel=$('#outfit');
 for(const [name,c] of Object.entries(P.clips)) clipSel.add(new Option(name+' · '+c.frames.length+' khung',name));
-const opt=()=>({outline:$('#outline').checked});
+for(const p of OUTFIT_PRESETS) outfitSel.add(new Option(p.name,p.id));
+const opt=()=>{
+  const art=$('#smoothArt').checked;
+  return {
+    outline:$('#outline').checked,
+    rotSprite:art,
+    jointBridge:art,
+    smooth:art,
+    hairPhysics:art,
+    stylist:art ? stylist : null,
+    palette:V4_COLORS,
+    tokens:V4_SHADE_TOKENS,
+    outfit:outfitSel.value!=='none' ? outfitSel.value : null,
+    rampFar:art,
+    dynamicLight:art ? [-1,-1] : null,
+    contactAO:art,
+    selOut:art && $('#outline').checked,
+  };
+};
 const bbox=px=>{ let x0=1e9,y0=1e9,x1=-1,y1=-1; for(let i=0;i<px.length;i++) if(px[i]){ const x=i%BOX.w,y=(i-x)/BOX.w; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; } return x1<0 ? {w:0,h:0} : {w:x1-x0+1,h:BOX.fy-y0}; };
 function changed(){
   R=scaleRig(P,base,S); cache.clear(); cache0.clear(); store(KEY,JSON.stringify(S));
@@ -178,6 +200,8 @@ $('#frame').oninput=e=>{ playing=false; $('#play').textContent='▶ Chạy'; $('
 $('#play').onclick=()=>{ playing=!playing; t0=performance.now()-frame*1000/P.clips[clipSel.value].fps; $('#play').textContent=playing ? '⏸ Dừng' : '▶ Chạy'; $('#play').setAttribute('aria-pressed',playing); };
 $('#zoom').onchange=draw; $('#ghost').onchange=draw;
 $('#outline').onchange=()=>{ cache.clear(); cache0.clear(); draw(); };
+$('#smoothArt').onchange=()=>{ cache.clear(); cache0.clear(); draw(); };
+outfitSel.onchange=()=>{ cache.clear(); cache0.clear(); draw(); };
 $('#reset').onclick=()=>{ S=noScale(); syncInputs(); changed(); };
 $('#copy').onclick=async()=>{
   const text=JSON.stringify({schema:'lo-pixel.build.v1', scale:S, bones:Object.fromEntries(R.P.bones.map(b=>[b.name,+b.length.toFixed(3)]))},null,1);

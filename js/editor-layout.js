@@ -70,9 +70,16 @@ export function layoutEditor(mode) {
 
   let selected;
   if (mode === 'puppet') {
-    const [setup, preview, parts, guides, lint, bundle] = Array.from(rig.children);
-    const head = get('#rigSrcHead').parentElement;
-    const body = get('#rigSrcBody').parentElement;
+    const rigSection = name => rig.querySelector(`[data-rig-section="${name}"]`);
+    const setup = rigSection('setup');
+    const preview = rigSection('preview');
+    const parts = rigSection('parts');
+    const guides = rigSection('guides');
+    const lint = rigSection('lint');
+    const bundle = rigSection('bundle');
+
+    const head = rig.querySelector('[data-rig-source="head"]') ?? get('#rigSrcHead').parentElement;
+    const body = rig.querySelector('[data-rig-source="body"]') ?? get('#rigSrcBody').parentElement;
     const sources = create('div', {class:'block rig-sources'});
     sources.append(head, body);
     tabList.before(sources);
@@ -81,22 +88,20 @@ export function layoutEditor(mode) {
       select.after(create('button',{type:'button',id:'rigEdit'+kind,class:'btn tiny'},'Mở sheet'));
     }
 
-    const characterActions = get('#rigCharSave').parentElement;
-    const characterNote = get('#rigCharNote');
+    const charFilesBox = rigSection('char-files');
+    const charFilesNodes = Array.from(charFilesBox.children);
+    charFilesBox.remove();
+
+    const shadeToolsBox = rigSection('shade-tools');
     const shade = create('div', {class:'block'});
-    const shadeStart = get('#rigLight').previousElementSibling;
-    const shadeEnd = get('#rigShadeInfo').nextElementSibling;
-    for (let node = shadeStart; node !== shadeEnd;) {
-      const next = node.nextElementSibling;
-      shade.append(node);
-      node = next;
-    }
-    preview.querySelector('p:last-child').textContent = 'Ẩn miếng chỉ áp dụng khi xem. Viền tự động áp dụng cả khi xuất.';
+    shade.append(...shadeToolsBox.children);
+    shadeToolsBox.remove();
+
     rig.hidden = true;
     addTab('rigPartsPane', 'Miếng', [setup, parts, guides, get('#pFile > .block')]);
     addTab('rigPreviewPane', 'Xem rối', [preview]);
     addTab('rigShadePane', 'Soi & đổ bóng', [lint, shade]);
-    const files = addTab('rigFilesPane', 'Nhân vật & xuất', [characterActions, characterNote, bundle]);
+    const files = addTab('rigFilesPane', 'Nhân vật & xuất', [...charFilesNodes, bundle]);
     files.append(get('#expJson').parentElement);
     addTab('pColor','Màu',[get('.color-block'),get('#rampBlock')]);
     get('#mnav [data-view="learn"]').hidden = true;
